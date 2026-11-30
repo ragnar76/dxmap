@@ -49,14 +49,24 @@ typedef struct node {
     struct node *parent, *child, *next, *todo;
     char *name;
     u64 size;
-    unsigned char isdir, hue;
+    unsigned char isdir, hue, flags;
 } Node;
+#define NF_OPEN   0x01                  /* tree view: folder expanded */
 
 typedef struct { short x, y, w, h; Node *n; } Cell;
 
 static WINDOW *mainwin;
 static short vh, cw, ch, bw, bh;
 static Node *root, *view_root, *sel, *todo;
+
+/* view history (Undo / Shift+Undo) */
+#define HIST 32
+static Node *hist_back[HIST], *hist_fwd[HIST];
+static int   nback, nfwd;
+
+static void lists_refresh(void);
+static void lists_follow_sel(void);
+static int  ci_prefix(const char *s, const char *pre);
 static int   scanning, endprog, oom, cells_full, want_open;
 static u32   n_files, n_dirs, scan_steps;
 static clock_t scan_t0, scan_ticks;             /* scan start / duration, 200 Hz ticks */
@@ -87,6 +97,11 @@ static int   show_hidden = 1;
 
 static Cell *cells;
 static long  ncells, capcells;
+
+/* rectangles of the folders that were split up in the layout (not the lumped ones):
+ * used to outline the folder of the selected file */
+static Cell *frames;
+static long  nframes, capframes;
 static GRECT work;
 
 static short planes;
@@ -115,7 +130,14 @@ static int   busy, use_mint;
 #define M_QUIT     14
 #define M_COLOR    16
 #define M_REFRESH  17
-#define M_NOBJ     18
+#define M_ZIN      19
+#define M_ZOUT     20
+#define M_BACK     21
+#define M_FWD      22
+#define M_HOME     23
+#define M_TOP      25
+#define M_TREE     26
+#define M_NOBJ     27
 
 static void fmt_size(u64 s, char *buf)
 {
@@ -477,6 +499,28 @@ static void add_cell(Node *n, short x, short y, short w, short h)
     ncells++;
 }
 
+static void add_frame(Node *n, short x, short y, short w, short h)
+{
+    if (nframes >= capframes) {
+        long ncap = capframes + 256;
+        Cell *nf = (Cell *)realloc(frames, ncap * sizeof(Cell));
+        if (!nf) return;                                 /* only cosmetic, so just skip */
+        frames = nf; capframes = ncap;
+    }
+    frames[nframes].x = x; frames[nframes].y = y;
+    frames[nframes].w = w; frames[nframes].h = h;
+    frames[nframes].n = n;
+    nframes++;
+}
+
+static const Cell *find_frame(const Node *n)
+{
+    long i;
+    if (!n) return NULL;
+    for (i = 0; i < nframes; i++) if (frames[i].n == n) return &frames[i];
+    return NULL;
+}
+
 static void layout_dir(Node *d, short x, short y, short w, short h);
 
 static void place(Node *n, short x, short y, short w, short h)
@@ -484,6 +528,7 @@ static void place(Node *n, short x, short y, short w, short h)
     if (w <= 0 || h <= 0) return;
     if (n->isdir) {
         if (w < min_px || h < min_px) { add_cell(n, x, y, w, h); return; }   /* too small: one cell */
+        add_frame(n, x, y, w, h);
         if (show_dirs && w >= 10 && h >= 10) { x++; y++; w -= 2; h -= 2; }
         layout_dir(n, x, y, w, h);
     } else
@@ -570,12 +615,13 @@ static void layout_dir(Node *d, short x, short y, short w, short h)
 static void relayout(void)
 {
     clock_t t0 = clock();
-    ncells = 0; cells_full = 0;
+    ncells = 0; cells_full = 0; nframes = 0;
     layout_pending = 0;
     if (!mainwin) return;
     WindGet(mainwin, WF_WORKXYWH, &work.g_x, &work.g_y, &work.g_w, &work.g_h);
-    if (view_root && work.g_h > BAR_H)
-        layout_dir(view_root, work.g_x, work.g_y, work.g_w, (short)(work.g_h - BAR_H));
+    if (view_root && work.g_h > 2 * BAR_H)               /* path bar on top, status at bottom */
+        layout_dir(view_root, work.g_x, (short)(work.g_y + BAR_H), work.g_w,
+                   (short)(work.g_h - 2 * BAR_H));
     t_layout = clock() - t0;
     t_draw = 0;
 }
@@ -615,6 +661,109 @@ static void bar_rect(GRECT *g)
 {
     g->g_x = work.g_x; g->g_w = work.g_w;
     g->g_h = BAR_H;    g->g_y = work.g_y + work.g_h - BAR_H;
+}
+
+static void pathbar_rect(GRECT *g)
+{
+    g->g_x = work.g_x; g->g_w = work.g_w;
+    g->g_h = BAR_H;    g->g_y = work.g_y;
+}
+
+/* Path bar: "C:\GAMES > DEMOS > XY", every part clickable. If it does not fit, parts
+ * after the first are replaced by "...". pathbar_layout() is used for drawing and for
+ * hit testing, so both always agree. */
+#define MAXSEG 64
+typedef struct { Node *n; short x, w; } Seg;
+
+static int pathbar_layout(Seg *seg, short *dots_x)
+{
+    Node *chain[MAXSEG];
+    int n = 0, i, avail, total, skip = 0;
+    short x;
+    const Node *v;
+
+    *dots_x = -1;
+    for (v = view_root; v && n < MAXSEG; v = v->parent) chain[n++] = (Node *)v;
+    if (!n) return 0;
+    for (i = 0; i < n / 2; i++) { Node *t = chain[i]; chain[i] = chain[n - 1 - i]; chain[n - 1 - i] = t; }
+    avail = (work.g_w - cw) / cw;
+    total = 0;
+    for (i = 0; i < n; i++) total += (int)strlen(chain[i]->name) + (i ? 3 : 0);
+    while (total > avail && skip < n - 2) {              /* drop parts after the root */
+        total -= (int)strlen(chain[1 + skip]->name) + 3;
+        if (!skip) total += 6;                           /* " > ..." */
+        skip++;
+    }
+    x = (short)(work.g_x + cw / 2);
+    if (total > avail && n >= 2) {                       /* still too long: "... > last" */
+        for (i = 0; i < n - 1; i++) { seg[i].n = chain[i]; seg[i].w = 0; seg[i].x = x; }
+        *dots_x = x;
+        seg[n - 1].n = chain[n - 1];
+        seg[n - 1].x = (short)(x + 6 * cw);
+        seg[n - 1].w = (short)(strlen(chain[n - 1]->name) * cw);
+        return n;
+    }
+    for (i = 0; i < n; i++) {
+        seg[i].n = chain[i];
+        if (i >= 1 && i <= skip) { seg[i].w = 0; seg[i].x = x; continue; }
+        if (i) {
+            x += 3 * cw;                                 /* " > " */
+            if (i == skip + 1 && skip) { *dots_x = x; x += 6 * cw; }   /* "... > " */
+        }
+        seg[i].x = x;
+        seg[i].w = (short)(strlen(chain[i]->name) * cw);
+        x += seg[i].w;
+    }
+    return n;
+}
+
+static void draw_pathbar(const short *clip)
+{
+    GRECT b;
+    Seg seg[MAXSEG];
+    short pxy[4], d, dots_x, ty;
+    int n, i;
+
+    pathbar_rect(&b);
+    if (b.g_w <= 0 || b.g_y > clip[3] || b.g_y + b.g_h - 1 < clip[1]) return;
+    vsf_interior(vh, FIS_SOLID);
+    vsf_color(vh, planes >= 4 ? 8 : 0);
+    pxy[0] = b.g_x; pxy[1] = b.g_y;
+    pxy[2] = b.g_x + b.g_w - 1; pxy[3] = b.g_y + b.g_h - 1;
+    vr_recfl(vh, pxy);
+    vsl_color(vh, 1);
+    pxy[1] = pxy[3];
+    v_pline(vh, 2, pxy);
+    if (!view_root) return;
+
+    vswr_mode(vh, MD_TRANS);
+    vst_color(vh, 1);
+    vst_alignment(vh, 0, 5, &d, &d);
+    ty = (short)(b.g_y + 3);
+    n = pathbar_layout(seg, &dots_x);
+    for (i = 0; i < n; i++) {
+        if (!seg[i].w) continue;
+        if (i) v_gtext(vh, (short)(seg[i].x - 3 * cw), ty, " > ");
+        if (i == n - 1) vst_effects(vh, 1);              /* current folder in bold */
+        v_gtext(vh, seg[i].x, ty, seg[i].n->name);
+        vst_effects(vh, 0);
+    }
+    if (dots_x >= 0) {
+        if (seg[0].w) v_gtext(vh, (short)(dots_x - 3 * cw), ty, " > ");
+        v_gtext(vh, dots_x, ty, "...");
+    }
+    vst_alignment(vh, 0, 0, &d, &d);
+    vswr_mode(vh, MD_REPLACE);
+}
+
+static Node *pathbar_hit(short mx)
+{
+    Seg seg[MAXSEG];
+    short dots_x;
+    int n = pathbar_layout(seg, &dots_x), i;
+    for (i = 0; i < n; i++)
+        if (seg[i].w && mx >= seg[i].x && mx < seg[i].x + seg[i].w) return seg[i].n;
+    return NULL;
 }
 
 /* full redraw of the whole window (borders, menu, work) via the message queue, so it
@@ -859,6 +1008,38 @@ static void draw_bar(const short *clip)
     vswr_mode(vh, MD_REPLACE);
 }
 
+/* dashed outline around the folder that contains the selected file (not for the folder
+ * that fills the whole view) */
+static void draw_outline(const Node *dir)
+{
+    const Cell *f;
+    short pxy[10];
+    int k;
+    if (!dir || dir == view_root || !(f = find_frame(dir)) || f->w < 4 || f->h < 4) return;
+    for (k = 0; k < 2; k++) {
+        short x0 = f->x + k, y0 = f->y + k, x1 = f->x + f->w - 1 - k, y1 = f->y + f->h - 1 - k;
+        vsl_type(vh, k ? 1 : 5);                          /* outer dashed black, inner white */
+        vsl_color(vh, k ? 0 : 1);
+        pxy[0] = x0; pxy[1] = y0; pxy[2] = x1; pxy[3] = y0;
+        pxy[4] = x1; pxy[5] = y1; pxy[6] = x0; pxy[7] = y1;
+        pxy[8] = x0; pxy[9] = y0;
+        v_pline(vh, 5, pxy);
+    }
+    vsl_type(vh, 1);
+}
+
+/* redraw only the 2 pixel edges of a folder outline (old/new selection) */
+static void redraw_outline(const Node *dir)
+{
+    const Cell *f;
+    GRECT g;
+    if (!dir || dir == view_root || !(f = find_frame(dir))) return;
+    g.g_x = f->x; g.g_y = f->y; g.g_w = f->w; g.g_h = 2;           post_redraw(&g);
+    g.g_y = f->y + f->h - 2;                                       post_redraw(&g);
+    g.g_y = f->y; g.g_w = 2; g.g_h = f->h;                         post_redraw(&g);
+    g.g_x = f->x + f->w - 2;                                       post_redraw(&g);
+}
+
 static void __CDECL evnt_draw(WINDOW *win, short buff[8])
 {
     GRECT clip;
@@ -892,14 +1073,15 @@ static void __CDECL evnt_draw(WINDOW *win, short buff[8])
         if (scanning || layout_pending)
             ;
         else if (view_root)
-            v_gtext(vh, work.g_x + cw, work.g_y + 2 * ch, "(leer)");
+            v_gtext(vh, work.g_x + cw, work.g_y + BAR_H + 2 * ch, "(leer)");
         else
-            v_gtext(vh, work.g_x + cw, work.g_y + 2 * ch,
+            v_gtext(vh, work.g_x + cw, work.g_y + BAR_H + 2 * ch,
                     "Datei > " "\231" "ffnen: Laufwerk oder Ordner w" "\204" "hlen");
     }
 
     if (cushions_on) vsf_interior(vh, FIS_SOLID);
-    if (pxy[1] >= work.g_y + work.g_h - BAR_H) i = ncells;    /* only the status bar: skip cells */
+    if (pxy[1] >= work.g_y + work.g_h - BAR_H || pxy[3] < work.g_y + BAR_H)
+        i = ncells;                                      /* only a bar: skip the cells */
     else i = 0;
     for (; i < ncells; i++) {
         const Cell *c = &cells[i];
@@ -910,6 +1092,8 @@ static void __CDECL evnt_draw(WINDOW *win, short buff[8])
         if (c->n == sel) draw_sel(c);
     }
 
+    draw_outline(sel ? sel->parent : NULL);
+    draw_pathbar(pxy);
     draw_bar(pxy);
     vs_clip(vh, 0, pxy);
     t_draw += clock() - t0;
@@ -1001,7 +1185,9 @@ static void start_scan(const char *p)
     if (len == 0) { buf[0] = 'A' + (char)Dgetdrv(); buf[1] = ':'; buf[2] = 0; }
 
     root = view_root = sel = todo = NULL;           /* drop the old tree in one go */
-    ncells = 0;                                     /* cells point into the pool */
+    ncells = 0; nframes = 0;                        /* cells point into the pool */
+    nback = nfwd = 0;
+    lists_refresh();                                /* lists must drop their node pointers */
     pool_free_all();
     status_msg[0] = 0;
     oom = 0; cells_full = 0;
@@ -1035,6 +1221,7 @@ static void finish_scan(void)
     update_title();
     relayout_redraw();                      /* ends with the arrow */
     update_info();
+    lists_refresh();
 }
 
 static void choose_folder(void)
@@ -1058,7 +1245,55 @@ static void select_node(Node *n)
     sel = n;
     redraw_node(old);
     redraw_node(n);
+    if ((old ? old->parent : NULL) != (n ? n->parent : NULL)) {
+        redraw_outline(old ? old->parent : NULL);
+        redraw_outline(n ? n->parent : NULL);
+    }
     update_info();
+    lists_follow_sel();
+}
+
+/* ---- changing the view: one place for zoom, path bar, history, lists ------------- */
+
+static void hist_push(Node **st, int *n, Node *v)
+{
+    if (*n == HIST) { memmove(st, st + 1, (HIST - 1) * sizeof *st); (*n)--; }
+    st[(*n)++] = v;
+}
+
+static int is_under(const Node *n, const Node *a)
+{
+    for (; n; n = n->parent) if (n == a) return 1;
+    return 0;
+}
+
+static void set_view(Node *v, int record)
+{
+    if (!v || v == view_root || scanning || !v->isdir) return;
+    if (record) { hist_push(hist_back, &nback, view_root); nfwd = 0; }
+    view_root = v;
+    if (sel && !is_under(sel, v)) sel = NULL;
+    update_title(); relayout_redraw(); update_info();
+    lists_refresh();
+}
+
+static void view_back(void)
+{
+    if (!nback || scanning) return;
+    hist_push(hist_fwd, &nfwd, view_root);
+    set_view(hist_back[--nback], 0);
+}
+
+static void view_forward(void)
+{
+    if (!nfwd || scanning) return;
+    hist_push(hist_back, &nback, view_root);
+    set_view(hist_fwd[--nfwd], 0);
+}
+
+static void view_home(void)
+{
+    if (root) set_view(root, 1);
 }
 
 static void zoom_in(void)
@@ -1066,18 +1301,336 @@ static void zoom_in(void)
     Node *a = sel;
     if (!a || scanning) return;
     while (a && a->parent != view_root) a = a->parent;
-    if (a && a->isdir) {
-        view_root = a;
-        update_title(); relayout_redraw(); update_info();
-    }
+    if (a && a->isdir) set_view(a, 1);
 }
 
 static void zoom_out(void)
 {
     if (scanning || !view_root || !view_root->parent) return;
-    view_root = view_root->parent;
-    sel = NULL;
-    update_title(); relayout_redraw(); update_info();
+    set_view(view_root->parent, 1);
+}
+
+/* cursor keys: select the nearest cell in that direction */
+static void move_sel(int dx, int dy)
+{
+    long i, si = -1, best = -1;
+    long cx, cy, bestscore = 0x7FFFFFFFL;
+    if (!ncells || scanning) return;
+    for (i = 0; i < ncells; i++) if (cells[i].n == sel) { si = i; break; }
+    if (si < 0) { select_node(cells[0].n); return; }
+    cx = cells[si].x + cells[si].w / 2;
+    cy = cells[si].y + cells[si].h / 2;
+    for (i = 0; i < ncells; i++) {
+        long px, py, along, lateral, score;
+        if (i == si || cells[i].n == sel) continue;
+        px = cells[i].x + cells[i].w / 2 - cx;
+        py = cells[i].y + cells[i].h / 2 - cy;
+        along   = dx ? px * dx : py * dy;
+        lateral = dx ? (py < 0 ? -py : py) : (px < 0 ? -px : px);
+        if (along <= 0) continue;
+        score = along + 2 * lateral;
+        if (score < bestscore) { bestscore = score; best = i; }
+    }
+    if (best >= 0) select_node(cells[best].n);
+}
+
+/* ---------------------------------------------------------------------------------
+ * List windows: "Größte Dateien" (the 50 largest files of the current view) and
+ * "Baumansicht" (folder tree with sizes and percentages, expandable). Both use WinDom's
+ * scrolling model: h_u = line height, ypos = first visible line, ypos_max = number of
+ * lines; WinDom's standard handlers do arrows, slider and paging. We only draw lines.
+ * ------------------------------------------------------------------------------- */
+#define LW_TOP   0
+#define LW_TREE  1
+#define TOPN     50
+
+typedef struct {
+    WINDOW        *win;
+    char           name[48];
+    Node         **row;
+    unsigned char *dep;
+    long           n, cap;
+    Node          *cur;                  /* highlighted line */
+} ListWin;
+static ListWin lwin[2];
+
+static int lw_add(ListWin *l, Node *n, int depth)
+{
+    if (l->n >= l->cap) {
+        long nc = l->cap + 256;
+        Node **r = (Node **)realloc(l->row, nc * sizeof(Node *));
+        unsigned char *d;
+        if (!r) return 0;
+        l->row = r;
+        d = (unsigned char *)realloc(l->dep, nc);
+        if (!d) return 0;
+        l->dep = d; l->cap = nc;
+    }
+    l->row[l->n] = n;
+    l->dep[l->n] = (unsigned char)(depth > 255 ? 255 : depth);
+    l->n++;
+    return 1;
+}
+
+static void top_collect(const Node *d, Node **best, int *nb)
+{
+    const Node *c;
+    for (c = d->child; c; c = c->next) {
+        if (c->isdir) { top_collect(c, best, nb); continue; }
+        if (*nb < TOPN || c->size > best[*nb - 1]->size) {
+            int i = (*nb < TOPN) ? (*nb)++ : TOPN - 1;
+            while (i > 0 && best[i - 1]->size < c->size) { best[i] = best[i - 1]; i--; }
+            best[i] = (Node *)c;
+        }
+    }
+}
+
+static void tree_add(ListWin *l, Node *n, int depth)
+{
+    Node *c;
+    if (!lw_add(l, n, depth)) return;
+    if (n->isdir && (n->flags & NF_OPEN))
+        for (c = n->child; c; c = c->next) tree_add(l, c, depth + 1);
+}
+
+static long lw_find(const ListWin *l, const Node *n)
+{
+    long i;
+    for (i = 0; i < l->n; i++) if (l->row[i] == n) return i;
+    return -1;
+}
+
+static void lw_redraw(ListWin *l)
+{
+    GRECT g;
+    WindGet(l->win, WF_WORKXYWH, &g.g_x, &g.g_y, &g.g_w, &g.g_h);
+    EvntRedrawGrect(l->win, &g);
+}
+
+/* slider and scroll position after the number of lines changed; keep row visible */
+static void lw_update(ListWin *l, long keep)
+{
+    WINDOW *w = l->win;
+    short x, y, ww, h;
+    long vis;
+    WindGet(w, WF_WORKXYWH, &x, &y, &ww, &h);
+    vis = h / ch; if (vis < 1) vis = 1;
+    w->h_u = ch; w->w_u = cw;
+    w->xpos = 0; w->xpos_max = 1;
+    w->ypos_max = l->n > 0 ? l->n : 1;
+    if (keep >= 0) {
+        if (keep < w->ypos) w->ypos = keep;
+        else if (keep >= w->ypos + vis) w->ypos = keep - vis + 1;
+    }
+    if (w->ypos > w->ypos_max - vis) w->ypos = w->ypos_max - vis;
+    if (w->ypos < 0) w->ypos = 0;
+    WindSlider(w, VSLIDER);
+    lw_redraw(l);
+}
+
+static void lw_rebuild(ListWin *l, int kind)
+{
+    l->n = 0;
+    if (!l->win || scanning || !root || !view_root) return;
+    if (kind == LW_TOP) {
+        Node *best[TOPN];
+        int nb = 0, i;
+        top_collect(view_root, best, &nb);
+        for (i = 0; i < nb; i++) lw_add(l, best[i], 0);
+    } else {
+        root->flags |= NF_OPEN;
+        tree_add(l, root, 0);
+    }
+}
+
+static void lw_end_trunc(char *dst, const char *src, int maxc)
+{
+    int len = (int)strlen(src);
+    if (maxc <= 0) { dst[0] = 0; return; }
+    if (len <= maxc) { strcpy(dst, src); return; }
+    if (maxc <= 3) { dst[0] = 0; return; }
+    memcpy(dst, src, maxc - 3);
+    strcpy(dst + maxc - 3, "...");
+}
+
+static void lw_draw_row(ListWin *l, int kind, long r, short x, short y, short w)
+{
+    char left[PATHLEN + 64], right[48], buf[PATHLEN + 64], sz[40];
+    Node *n = l->row[r];
+    short pxy[4];
+    int maxc = (w - cw) / cw, rl, hl = (n == l->cur);
+
+    fmt_size(n->size, sz);
+    if (kind == LW_TOP) {
+        char base[PATHLEN];
+        int bl;
+        build_path(n, buf, sizeof buf);
+        build_path(view_root, base, sizeof base);
+        bl = (int)strlen(base);
+        strcpy(left, (ci_prefix(buf, base) && buf[bl] == '\\') ? buf + bl + 1 : buf);
+        strcpy(right, sz);
+    } else {
+        int d = l->dep[r], i;
+        for (i = 0; i < 2 * d && i < 120; i++) left[i] = ' ';
+        left[i] = 0;
+        strcat(left, n->isdir ? ((n->flags & NF_OPEN) ? "- " : "+ ") : "  ");
+        strcat(left, n->name);
+        if (n->parent && n->parent->size)
+            sprintf(right, "%s %3lu%%", sz, (unsigned long)(n->size * 100 / n->parent->size));
+        else
+            sprintf(right, "%s 100%%", sz);
+    }
+    rl = (int)strlen(right);
+    if (rl > maxc) rl = 0;
+    lw_end_trunc(buf, left, maxc - (rl ? rl + 1 : 0));
+
+    vsf_interior(vh, FIS_SOLID);
+    vsf_color(vh, hl ? 1 : 0);
+    pxy[0] = x; pxy[1] = y; pxy[2] = x + w - 1; pxy[3] = y + ch - 1;
+    vr_recfl(vh, pxy);
+    vst_color(vh, hl ? 0 : 1);
+    v_gtext(vh, (short)(x + cw / 2), y, buf);
+    if (rl) v_gtext(vh, (short)(x + w - cw / 2 - rl * cw), y, right);
+}
+
+static void __CDECL lw_draw(WINDOW *win, short buff[8])
+{
+    int kind = (win == lwin[LW_TOP].win) ? LW_TOP : LW_TREE;
+    ListWin *l = &lwin[kind];
+    short x, y, w, h, pxy[4], d;
+    long r, first, last;
+
+    WindGet(win, WF_WORKXYWH, &x, &y, &w, &h);
+    pxy[0] = buff[4]; pxy[1] = buff[5];
+    pxy[2] = buff[4] + buff[6] - 1; pxy[3] = buff[5] + buff[7] - 1;
+    if (buff[6] <= 0 || buff[7] <= 0) return;
+    vh = win->graf->handle;
+    vs_clip(vh, 1, pxy);
+    vswr_mode(vh, MD_REPLACE);
+    vsf_interior(vh, FIS_SOLID);
+    vsf_color(vh, 0);
+    vr_recfl(vh, pxy);
+    vswr_mode(vh, MD_TRANS);
+    vst_alignment(vh, 0, 5, &d, &d);
+    first = win->ypos + (pxy[1] - y) / ch;
+    last  = win->ypos + (pxy[3] - y) / ch;
+    if (first < 0) first = 0;
+    for (r = first; r <= last && r < l->n; r++)
+        lw_draw_row(l, kind, r, x, (short)(y + (r - win->ypos) * ch), w);
+    if (!l->n) {
+        vst_color(vh, 1);
+        v_gtext(vh, (short)(x + cw), (short)(y + ch / 2),
+                scanning ? "(Scan l" AE "uft)" : root ? "(leer)" : "(kein Ordner)");
+    }
+    vst_alignment(vh, 0, 0, &d, &d);
+    vswr_mode(vh, MD_REPLACE);
+    vs_clip(vh, 0, pxy);
+}
+
+/* open the folders on the way to n, so it shows up in the tree; 1 if anything changed */
+static int tree_open_to(Node *n)
+{
+    int ch_ = 0;
+    for (n = n ? n->parent : NULL; n; n = n->parent)
+        if (!(n->flags & NF_OPEN)) { n->flags |= NF_OPEN; ch_ = 1; }
+    return ch_;
+}
+
+static void lists_refresh(void)
+{
+    int k;
+    for (k = 0; k < 2; k++) {
+        ListWin *l = &lwin[k];
+        if (!l->win) { l->n = 0; continue; }
+        l->cur = NULL;
+        if (k == LW_TREE && view_root && !scanning) {
+            tree_open_to(sel ? sel : view_root);
+            l->cur = sel ? sel : view_root;
+        }
+        if (k == LW_TOP) l->cur = sel;
+        lw_rebuild(l, k);
+        lw_update(l, l->cur ? lw_find(l, l->cur) : -1);
+    }
+}
+
+/* the selection in the map changed: follow it in the lists */
+static void lists_follow_sel(void)
+{
+    ListWin *t = &lwin[LW_TREE], *b = &lwin[LW_TOP];
+    if (b->win) { b->cur = sel; lw_update(b, sel ? lw_find(b, sel) : -1); }
+    if (t->win && sel && !scanning) {
+        if (tree_open_to(sel)) lw_rebuild(t, LW_TREE);
+        t->cur = sel;
+        lw_update(t, lw_find(t, sel));
+    }
+}
+
+static void __CDECL lw_click(WINDOW *win, short buff[8])
+{
+    int kind = (win == lwin[LW_TOP].win) ? LW_TOP : LW_TREE;
+    ListWin *l = &lwin[kind];
+    short mx = buff[3], my = buff[4], x, y, w, h, d, mb;
+    int dbl = evnt.nb_click >= 2;
+    long r;
+    Node *n;
+
+    WindGet(win, WF_WORKXYWH, &x, &y, &w, &h);
+    do graf_mkstate(&d, &d, &mb, &d); while (mb);        /* one click = one action */
+    if (my < y || scanning) return;
+    r = win->ypos + (my - y) / ch;
+    if (r < 0 || r >= l->n) return;
+    n = l->row[r];
+    if (kind == LW_TOP) {
+        if (dbl) set_view(n->parent, 1);
+        if (is_under(n, view_root)) select_node(n);
+        return;
+    }
+    {
+        int col = (mx - x - cw / 2) / cw, dep = 2 * l->dep[r];
+        if (n->isdir && ((col >= dep && col < dep + 2) || dbl)) {   /* +/- or double click */
+            n->flags ^= NF_OPEN;
+            l->cur = n;
+            lw_rebuild(l, LW_TREE);
+            lw_update(l, lw_find(l, n));
+            return;
+        }
+    }
+    if (n->isdir) set_view(n, 1);
+    else {
+        set_view(n->parent, 1);
+        select_node(n);
+    }
+}
+
+static void __CDECL lw_destroy(WINDOW *win, short buff[8])
+{
+    if (win == lwin[LW_TOP].win)  lwin[LW_TOP].win  = NULL;
+    if (win == lwin[LW_TREE].win) lwin[LW_TREE].win = NULL;
+}
+
+static void __CDECL on_key(WINDOW *win, short buff[8]);
+
+static void open_list(int kind)
+{
+    ListWin *l = &lwin[kind];
+    WINDOW *w;
+    short ww = 46 * cw, wh = (short)(app.h * 3 / 5);
+    if (l->win) { WindSet(l->win, WF_TOP, 0, 0, 0, 0); return; }
+    w = WindCreate(NAME | CLOSER | MOVER | SIZER | FULLER | UPARROW | DNARROW | VSLIDE,
+                   app.x, app.y, app.w, app.h);
+    if (!w) return;
+    strcpy(l->name, kind == LW_TOP ? " Gr" OE "\236te Dateien " : " Baumansicht ");
+    WindSetStr(w, WF_NAME, l->name);
+    EvntAttach(w, WM_REDRAW,  lw_draw);
+    EvntAttach(w, WM_XBUTTON, lw_click);
+    EvntAttach(w, WM_XKEYBD,  on_key);                   /* shortcuts work here too */
+    EvntAdd(w, WM_DESTROY, lw_destroy, EV_TOP);
+    w->w_min = 20 * cw; w->h_min = 6 * ch;
+    if (ww > app.w) ww = app.w;
+    WindOpen(w, (short)(app.x + app.w - ww - 8 - kind * 3 * cw),
+             (short)(app.y + 8 + kind * 2 * ch), ww, wh);
+    l->win = w;
+    lists_refresh();
 }
 
 static void refresh(void)
@@ -1494,6 +2047,7 @@ static void finish_op(void)
     update_title();
     relayout_redraw();
     update_info();
+    lists_refresh();
 }
 
 #define MAXSUB   1000
@@ -1947,6 +2501,18 @@ static void obj(int i, int next, int head, int tail, int type, int flags,
     o->ob_x = x; o->ob_y = y; o->ob_width = w; o->ob_height = h;
 }
 
+/* "  label .... key  " with all entries of a drop-down padded to the same width */
+static void mitem(char *dst, const char *label, const char *key, int width)
+{
+    int n;
+    sprintf(dst, "  %s", label);
+    n = (int)strlen(dst);
+    while (n < width - (int)strlen(key) - 2) dst[n++] = ' ';
+    dst[n] = 0;
+    strcat(dst, key);
+    strcat(dst, "  ");
+}
+
 static void build_menu(int scrw)
 {
     static char t0[] = " " APPNAME " ", t1[] = " Datei ", t2[] = " Ansicht ";
@@ -1954,28 +2520,35 @@ static void build_menu(int scrw)
     static char i_open[]  = "  " OEC "ffnen...         ^O  ";
     static char i_pref[]  = "  Einstellungen...  ^E  ";
     static char i_quit[]  = "  Beenden           ^Q  ";
-    static char i_color[] = "  Farbmodus      ^C  ";
-    static char i_upd[]   = "  Aktualisieren  ^R  ";
-    static char sep1[40], sep2[40];
+    static char v[11][40], sep1[40], sep2[40], sep3[40], sep4[40];
+    static const char *vl[11][2] = {
+        { "Farbmodus", "^C" }, { "Aktualisieren", "^R" }, { NULL, NULL },
+        { "Hineinzoomen", "Return" }, { "Eine Ebene hoch", "Backspace" },
+        { "Zur" UE "ck", "Undo" }, { "Vor", "Shift+Undo" }, { "Ganz nach oben", "Home" },
+        { NULL, NULL }, { "Gr" OE "\236te Dateien", "^G" }, { "Baumansicht", "^B" } };
     int barh = ch + 3;
     int l0 = (int)strlen(t0), l1 = (int)strlen(t1), l2 = (int)strlen(t2);
     int w0 = (int)strlen(i_info);
     int w1 = (int)strlen(i_pref);
-    int w2 = (int)strlen(i_upd);
+    int w2 = 31;
     int tx0 = 0, tx1 = l0 * cw, tx2 = (l0 + l1) * cw;
-    int base = cw;
+    int base = cw, nv = 11;
     int i;
 
     for (i = 0; i < w1; i++) sep1[i] = sep2[i] = '-';
     sep1[w1] = sep2[w1] = 0;
+    for (i = 0; i < w2; i++) sep3[i] = sep4[i] = '-';
+    sep3[w2] = sep4[w2] = 0;
+    for (i = 0; i < nv; i++)
+        if (vl[i][0]) mitem(v[i], vl[i][0], vl[i][1], w2);
 
-    obj(0, -1, 1, 6, G_IBOX, OF_NONE, 0, 0L, NULL, 0, 0, scrw, barh + 6 * ch);
+    obj(0, -1, 1, 6, G_IBOX, OF_NONE, 0, 0L, NULL, 0, 0, scrw, barh + nv * ch);
     obj(1, 6, 2, 2, G_BOX, OF_NONE, 0, 0x00001100L, NULL, 0, 0, scrw, barh);
     obj(2, 1, 3, 5, G_IBOX, OF_NONE, 0, 0L, NULL, base, 0, (l0 + l1 + l2) * cw, barh);
     obj(3, 4, -1, -1, G_TITLE, OF_NONE, 0, 0L, t0, tx0, 0, l0 * cw, barh);
     obj(4, 5, -1, -1, G_TITLE, OF_NONE, 0, 0L, t1, tx1, 0, l1 * cw, barh);
     obj(5, 2, -1, -1, G_TITLE, OF_NONE, 0, 0L, t2, tx2, 0, l2 * cw, barh);
-    obj(6, 0, 7, 15, G_IBOX, OF_NONE, 0, 0L, NULL, 0, barh, scrw, 6 * ch);
+    obj(6, 0, 7, 15, G_IBOX, OF_NONE, 0, 0L, NULL, 0, barh, scrw, nv * ch);
 
     obj(7, 9, 8, 8, G_BOX, OF_NONE, 0, 0x00FF1100L, NULL, base + tx0, 0, w0 * cw, ch);
     obj(M_INFO, 7, -1, -1, G_STRING, OF_NONE, 0, 0L, i_info, 0, 0, w0 * cw, ch);
@@ -1987,9 +2560,17 @@ static void build_menu(int scrw)
     obj(13, 14, -1, -1, G_STRING, OF_NONE, OS_DISABLED, 0L, sep2, 0, 3 * ch, w1 * cw, ch);
     obj(M_QUIT, 9, -1, -1, G_STRING, OF_NONE, 0, 0L, i_quit, 0, 4 * ch, w1 * cw, ch);
 
-    obj(15, 6, 16, 17, G_BOX, OF_NONE, 0, 0x00FF1100L, NULL, base + tx2, 0, w2 * cw, 2 * ch);
-    obj(M_COLOR, 17, -1, -1, G_STRING, OF_NONE, 0, 0L, i_color, 0, 0, w2 * cw, ch);
-    obj(M_REFRESH, 15, -1, -1, G_STRING, OF_LASTOB, 0, 0L, i_upd, 0, ch, w2 * cw, ch);
+    /* Ansicht: objects 16..26, separators at 18 and 24 */
+    obj(15, 6, 16, 16 + nv - 1, G_BOX, OF_NONE, 0, 0x00FF1100L, NULL, base + tx2, 0, w2 * cw, nv * ch);
+    for (i = 0; i < nv; i++) {
+        int o = 16 + i, last = (i == nv - 1);
+        if (vl[i][0])
+            obj(o, last ? 15 : o + 1, -1, -1, G_STRING, last ? OF_LASTOB : OF_NONE, 0, 0L,
+                v[i], 0, i * ch, w2 * cw, ch);
+        else
+            obj(o, o + 1, -1, -1, G_STRING, OF_NONE, OS_DISABLED, 0L, i == 2 ? sep3 : sep4,
+                0, i * ch, w2 * cw, ch);
+    }
 
     if (!cushion_ok) menutree[M_COLOR].ob_state |= OS_DISABLED;
 }
@@ -2189,6 +2770,20 @@ static void __CDECL mi_color(WINDOW *win, int index, int ttl, void *data)
     toggle_colors();
 }
 
+static void __CDECL mi_view(WINDOW *win, int index, int ttl, void *data)
+{
+    menu_done(win, ttl);
+    switch (index) {
+    case M_ZIN:  zoom_in(); break;
+    case M_ZOUT: zoom_out(); break;
+    case M_BACK: view_back(); break;
+    case M_FWD:  view_forward(); break;
+    case M_HOME: view_home(); break;
+    case M_TOP:  open_list(LW_TOP); break;
+    case M_TREE: open_list(LW_TREE); break;
+    }
+}
+
 static void __CDECL mi_refresh(WINDOW *win, int index, int ttl, void *data)
 {
     menu_done(win, ttl);
@@ -2216,6 +2811,10 @@ static void __CDECL on_geom(WINDOW *win, short buff[8])
         for (i = 0; i < ncells; i++) {
             cells[i].x += dx;
             cells[i].y += dy;
+        }
+        for (i = 0; i < nframes; i++) {
+            frames[i].x += dx;
+            frames[i].y += dy;
         }
         work = w;
     }
@@ -2266,14 +2865,27 @@ static void __CDECL on_key(WINDOW *win, short buff[8])
         case 0x17: show_info(); return;                                   /* ^I */
         case 0x18: if (!scanning) choose_folder(); return;                /* ^O */
         case 0x12: settings(); return;                                    /* ^E */
-        case 0x10: ApplWrite(_AESapid, WM_DESTROY, win->handle, 0, 0, 0, 0); return;  /* ^Q */
+        case 0x10: ApplWrite(_AESapid, WM_DESTROY, mainwin->handle, 0, 0, 0, 0); return;  /* ^Q */
+        case 0x22: open_list(LW_TOP); return;                             /* ^G */
+        case 0x30: open_list(LW_TREE); return;                            /* ^B */
         case 0x2E: toggle_colors(); return;                               /* ^C */
         case 0x13: refresh(); return;                                     /* ^R */
         }
     }
+    if (k == 0) {                                /* keys without ASCII: by scan code */
+        switch ((evnt.keybd >> 8) & 0xFF) {
+        case 0x61: if (evnt.mkstate & (K_LSHIFT | K_RSHIFT)) view_forward(); else view_back(); return;
+        case 0x47: view_home(); return;                                  /* Clr/Home */
+        case 0x48: move_sel(0, -1); return;                              /* cursor keys */
+        case 0x50: move_sel(0, 1); return;
+        case 0x4B: move_sel(-1, 0); return;
+        case 0x4D: move_sel(1, 0); return;
+        }
+        return;
+    }
     if (k >= 'a' && k <= 'z') k -= 32;
     switch (k) {
-    case 'Q': case 0x11: ApplWrite(_AESapid, WM_DESTROY, win->handle, 0, 0, 0, 0); break;
+    case 'Q': case 0x11: ApplWrite(_AESapid, WM_DESTROY, mainwin->handle, 0, 0, 0, 0); break;
     case 'O': if (!scanning) choose_folder(); break;
     case 'R': refresh(); break;
     case 'C': toggle_colors(); break;
@@ -2297,6 +2909,11 @@ static void __CDECL on_click(WINDOW *win, short buff[8])
     short mb = buff[5] ? buff[5] : evnt.mbut;
     long i;
     if (scanning) return;
+    if (my >= work.g_y && my < work.g_y + BAR_H) {          /* path bar */
+        Node *v = pathbar_hit(mx);
+        if (v && !(mb & 2)) set_view(v, 1);
+        return;
+    }
     for (i = 0; i < ncells; i++) {
         const Cell *c = &cells[i];
         if (mx >= c->x && mx < c->x + c->w && my >= c->y && my < c->y + c->h) {
@@ -2362,6 +2979,12 @@ int main(int argc, char **argv)
     ObjcAttachMenuFunc(mainwin, M_QUIT,    mi_quit,    NULL);
     ObjcAttachMenuFunc(mainwin, M_COLOR,   mi_color,   NULL);
     ObjcAttachMenuFunc(mainwin, M_REFRESH, mi_refresh, NULL);
+    {
+        static const int vm[] = { M_ZIN, M_ZOUT, M_BACK, M_FWD, M_HOME, M_TOP, M_TREE };
+        int i;
+        for (i = 0; i < (int)(sizeof vm / sizeof vm[0]); i++)
+            ObjcAttachMenuFunc(mainwin, vm[i], mi_view, NULL);
+    }
     MenuIcheck(mainwin, M_COLOR, cushions_on);
 
     update_title();
@@ -2404,6 +3027,7 @@ int main(int argc, char **argv)
 
     pool_free_all();
     free(cells);
+    free(frames);
     ApplExit();
     return 0;
 }

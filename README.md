@@ -21,7 +21,11 @@ und *Map*.
 - Kissen-Schattierung ab 256 Farben, flache Farben bei 16 Farben, Muster in
   Monochrom und 4 Farben
 - Lange Dateinamen unter MiNT und MagiC
-- Zoom in Ordner hinein und wieder heraus
+- Zoom in Ordner hinein und wieder heraus, Pfadleiste zum Anklicken, Zoom-Verlauf
+  (Zurück/Vor), Auswahl mit den Pfeiltasten
+- Rahmen um den Ordner der gewählten Datei
+- Fenster *Größte Dateien* (die 50 größten der aktuellen Ansicht) und *Baumansicht*
+  (Ordnerbaum mit Größen und Prozentanteilen), beide mit der Treemap gekoppelt
 - Kopieren, Verschieben und Löschen von Dateien per Rechtsklick
 - Statusleiste mit Pfad und Größe der gewählten Datei
 - Einstellungsfenster, Einstellungen dauerhaft in `DXMAP.INF`
@@ -73,9 +77,10 @@ oder per Ziehen eines Ordners auf das Programm-Icon am Desktop.
 
 | Aktion | Wirkung |
 |---|---|
-| Linksklick auf Kachel | Datei bzw. Ordner wählen; Pfad und Größe erscheinen in der Statusleiste |
+| Linksklick auf Kachel | Datei bzw. Ordner wählen; Pfad und Größe erscheinen in der Statusleiste, der Ordner der Datei wird gestrichelt umrandet |
 | Doppelklick | eine Ebene tiefer zoomen, in den Ordner, der die Kachel enthält |
 | Rechtsklick auf Datei | Popup *Kopieren… / Verschieben… / Löschen* |
+| Klick in die Pfadleiste | direkt in diesen Ordner springen |
 
 Beim Kopieren und Verschieben wird das Ziel über aufklappende Popups gewählt:
 Laufwerk → Ordner → Unterordner … mit *„hierher“*, *„.. Zurück“*, Blättern bei langen
@@ -93,6 +98,11 @@ wird danach ohne neuen Scan angepasst.
 | **Esc** | laufenden Scan abbrechen (Ergebnis wird als unvollständig markiert) |
 | **Return** | eine Ebene tiefer zoomen (wie Doppelklick) |
 | **Backspace** | eine Ebene heraus |
+| **Undo** / **Shift+Undo** | zurück / vor im Zoom-Verlauf |
+| **Clr/Home** | ganz nach oben (gescannter Ordner) |
+| **Pfeiltasten** | Auswahl zur benachbarten Kachel bewegen |
+| **Strg+G** | Fenster *Größte Dateien* |
+| **Strg+B** | Fenster *Baumansicht* |
 | **Strg+C** / **C** | Kissen-Schattierung ein/aus |
 | **G** | Ordnerränder ein/aus |
 | **+** / **−** | Mindestgröße der Kacheln erhöhen/verringern |
@@ -105,10 +115,24 @@ wird danach ohne neuen Scan angepasst.
 
 - **DxMap → Info…** (^I)
 - **Datei → Öffnen…** (^O), **Einstellungen…** (^E), **Beenden** (^Q)
-- **Ansicht → Farbmodus** (^C, Kissen-Schattierung mit Häkchen) und **Aktualisieren** (^R)
+- **Ansicht → Farbmodus** (^C, Kissen-Schattierung mit Häkchen), **Aktualisieren** (^R),
+  **Hineinzoomen**, **Eine Ebene hoch**, **Zurück**, **Vor**, **Ganz nach oben**,
+  **Größte Dateien** (^G), **Baumansicht** (^B)
 
 Info, Einstellungen und Scan-Details öffnen sich in eigenen Fenstern statt in
 Alert-Boxen. Unter MiNT und MagiC laufen andere Programme dabei weiter.
+
+### Größte Dateien und Baumansicht
+
+**Größte Dateien** listet die 50 größten Dateien der aktuellen Ansicht mit Pfad und
+Größe. Ein Klick wählt die Datei in der Treemap, ein Doppelklick zoomt in ihren Ordner.
+
+**Baumansicht** zeigt den gescannten Ordner als Baum mit Größe und Anteil am
+übergeordneten Ordner. Ein Klick auf **+**/**−** (oder ein Doppelklick) klappt einen
+Ordner auf und zu, ein Klick auf einen Ordner zoomt die Treemap dorthin, ein Klick auf
+eine Datei zoomt in ihren Ordner und wählt sie. Umgekehrt folgt der Baum der Auswahl in
+der Treemap. Beide Fenster lassen sich scrollen, in der Größe ändern und bleiben neben
+dem Hauptfenster offen; die Tastenkürzel funktionieren auch dort.
 
 ### Einstellungen
 
@@ -131,12 +155,14 @@ hidden=1
 minpx=2
 ```
 
-### Titel- und Statusleiste
+### Titel-, Pfad- und Statusleiste
+
+Oben im Fenster steht die Pfadleiste, z. B. `C:\ > GAMES > DEMOS`. Jeder Teil ist
+anklickbar; ist der Pfad zu lang, werden mittlere Teile durch `...` ersetzt.
 
 Der Fenstertitel zeigt den angezeigten Ordner mit Gesamtgröße sowie die Zahl der
 Dateien und Ordner darin, z. B. `DxMap: C:\GAMES  (12.3 MB, 8459 Dateien, 1009 Ordner)`.
 Nach dem Hineinzoomen gelten die Angaben für den gezoomten Ordner.
-
 
 Unten im Fenster stehen während des Scans die Zahl der Dateien und Ordner, danach
 Pfad und Größe der gewählten Datei, das Ergebnis der letzten Dateioperation oder die
