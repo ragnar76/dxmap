@@ -55,6 +55,8 @@ typedef struct node {
 #define NF_OPEN    0x01                 /* tree view: folder expanded */
 #define NF_FREE    0x02                 /* pseudo file: free space of the drive */
 #define NF_UNKNOWN 0x04                 /* extension not in the table, colour by hash */
+#define NF_MATCH   0x08                 /* search hit */
+#define NF_HASMATCH 0x10                /* folder contains a search hit */
 
 typedef struct { short x, y, w, h; Node *n; } Cell;
 
@@ -71,6 +73,19 @@ static void lists_refresh(void);
 static void lists_follow_sel(void);
 static int  ci_prefix(const char *s, const char *pre);
 static void free_add(void);
+static int  ci_eq(const char *a, const char *b);
+static int  ci_char(int c);
+static void search_clear(void);
+static int  file_exists(const char *path);
+static void err_alert(const char *what, const char *name, long code);
+static void size_adjust(Node *d, u64 delta, int add);
+
+/* exclusion list (settings): folder names or full paths, separated by ';' */
+static char excl_str[40] = "U:\\PROC;U:\\KERN;U:\\DEV";
+static char excl[12][40];
+static int  nexcl = -1;                 /* -1 = not parsed yet */
+static Node *partial;                   /* folder being re-read (partial scan) */
+static u64   partial_old;
 static int   scanning, endprog, oom, cells_full, want_open;
 static u32   n_files, n_dirs, scan_steps;
 static clock_t scan_t0, scan_ticks;             /* scan start / duration, 200 Hz ticks */
@@ -141,10 +156,15 @@ static int   busy, use_mint;
 #define BAR_H  (ch + 6)
 
 #define M_INFO     8
-#define M_OPEN     10
-#define M_PREF     12
-#define M_QUIT     14
-#define VM(i)      (16 + (i))          /* entries of the "Ansicht" drop-down */
+#define DM(i)      (10 + (i))          /* entries of the "Datei" drop-down */
+#define ND         7
+#define M_OPEN     DM(0)
+#define M_SEARCH   DM(1)
+#define M_EXPORT   DM(2)
+#define M_PREF     DM(4)
+#define M_QUIT     DM(6)
+#define ABOX       (10 + ND)           /* the "Ansicht" drop-down box */
+#define VM(i)      (ABOX + 1 + (i))    /* entries of the "Ansicht" drop-down */
 #define M_COLOR    VM(0)
 #define M_AGE      VM(1)
 #define M_FREE     VM(2)
@@ -428,6 +448,41 @@ static int dir_next(long h, const char *base, char *buf, size_t bufsz, XA *xa)
     return 0;
 }
 
+/* ',' or ';' separated list -> excl[]; '/' becomes '\', trailing '\' dropped */
+static void parse_excl(void)
+{
+    const char *p = excl_str;
+    nexcl = 0;
+    while (*p && nexcl < 12) {
+        int n = 0;
+        while (*p == ';' || *p == ',' || *p == ' ') p++;
+        while (*p && *p != ';' && *p != ',' && n < 39) {
+            excl[nexcl][n++] = (*p == '/') ? '\\' : *p;
+            p++;
+        }
+        while (n > 0 && (excl[nexcl][n - 1] == ' ' || excl[nexcl][n - 1] == '\\')) n--;
+        excl[nexcl][n] = 0;
+        if (n) nexcl++;
+        while (*p && *p != ';' && *p != ',') p++;
+    }
+}
+
+/* base ends with '\'; an entry with ':' or '\' is a full path, otherwise a folder name */
+static int excluded(const char *base, const char *nm)
+{
+    char full[PATHLEN];
+    int i;
+    if (nexcl < 0) parse_excl();
+    if (!nexcl) return 0;
+    if (strlen(base) + strlen(nm) >= sizeof full) return 0;
+    strcpy(full, base); strcat(full, nm);
+    for (i = 0; i < nexcl; i++) {
+        if (strchr(excl[i], ':') || strchr(excl[i], '\\')) { if (ci_eq(full, excl[i])) return 1; }
+        else if (ci_eq(nm, excl[i])) return 1;
+    }
+    return 0;
+}
+
 static int scan_dir_mint(Node *d, const char *dir)
 {
     static char buf[1024];
@@ -455,7 +510,9 @@ static int scan_dir_mint(Node *d, const char *dir)
         nm = buf + 4;
         if (!show_hidden && (xa.attr & 0x06)) continue;
         if ((xa.mode & XA_IFMT) == XA_IFDIR) {
-            Node *n = new_node(d, nm, 1, 0);
+            Node *n;
+            if (excluded(base, nm)) continue;
+            n = new_node(d, nm, 1, 0);
             if (!n) { oom = 1; break; }
             n->todo = todo; todo = n; n_dirs++;
         } else if ((xa.mode & XA_IFMT) == XA_IFREG) {
@@ -472,7 +529,7 @@ static int scan_dir_mint(Node *d, const char *dir)
 
 static void scan_step(void)
 {
-    static char path[PATHLEN];
+    static char path[PATHLEN], fbase[PATHLEN];
     Node *d = todo;
     _DTA *olddta;
     long r;
@@ -494,6 +551,7 @@ static void scan_step(void)
         use_mint = 0;
     }
 
+    strcpy(fbase, path); strcat(fbase, "\\");
     strcat(path, "\\*.*");
     olddta = Fgetdta();
     Fsetdta(&scan_dta);
@@ -503,7 +561,9 @@ static void scan_step(void)
         int dots = (nm[0] == '.' && (nm[1] == 0 || (nm[1] == '.' && nm[2] == 0)));
         if (!dots && !(scan_dta.dta_attribute & 0x08)) {
             if (scan_dta.dta_attribute & 0x10) {
-                Node *n = new_node(d, nm, 1, 0);
+                Node *n;
+                if (excluded(fbase, nm)) { r = Fsnext(); continue; }
+                n = new_node(d, nm, 1, 0);
                 if (!n) { oom = 1; break; }
                 n->todo = todo; todo = n; n_dirs++;
             } else {
@@ -1060,6 +1120,24 @@ static void draw_cell(const Cell *c)
     else draw_flat(c, col);
 }
 
+/* search hit: black frame with a yellow (mono: dashed white) inner frame */
+static void draw_mark(const Cell *c)
+{
+    short pxy[10];
+    int k;
+    for (k = 0; k < 3; k++) {
+        short x0 = c->x + k, y0 = c->y + k, x1 = c->x + c->w - 1 - k, y1 = c->y + c->h - 1 - k;
+        if (x1 < x0 || y1 < y0) break;
+        vsl_color(vh, k == 0 ? 1 : (planes >= 4 ? 6 : 0));
+        vsl_type(vh, (k && planes < 4) ? 3 : 1);
+        pxy[0] = x0; pxy[1] = y0; pxy[2] = x1; pxy[3] = y0;
+        pxy[4] = x1; pxy[5] = y1; pxy[6] = x0; pxy[7] = y1;
+        pxy[8] = x0; pxy[9] = y0;
+        v_pline(vh, 5, pxy);
+    }
+    vsl_type(vh, 1);
+}
+
 static void draw_sel(const Cell *c)
 {
     short pxy[10];
@@ -1204,6 +1282,7 @@ static void __CDECL evnt_draw(WINDOW *win, short buff[8])
             c->x + c->w - 1 < pxy[0] || c->y + c->h - 1 < pxy[1])
             continue;
         draw_cell(c);
+        if (c->n->flags & (NF_MATCH | NF_HASMATCH)) draw_mark(c);
         if (c->n == sel) draw_sel(c);
     }
 
@@ -1315,6 +1394,8 @@ static void start_scan(const char *p)
     ncells = 0; nframes = 0;                        /* cells point into the pool */
     nback = nfwd = 0;
     free_node = NULL;
+    partial = NULL;
+    search_clear();
     lists_refresh();                                /* lists must drop their node pointers */
     pool_free_all();
     status_msg[0] = 0;
@@ -1341,7 +1422,23 @@ static void finish_scan(void)
     probing = 0;
     scanning = 0; todo = NULL;
     mouse_busy(1);                          /* sort + layout + draw still to come */
-    if (root) {
+    if (partial) {                          /* only one folder was re-read */
+        clock_t t0 = clock();
+        u32 f = 0, d = 0;
+        Node *p = partial;
+        finish_dir(p);
+        if (p->parent) {
+            p->parent->child = msort(p->parent->child);
+            if (p->size >= partial_old) size_adjust(p->parent, p->size - partial_old, 1);
+            else                        size_adjust(p->parent, partial_old - p->size, 0);
+        }
+        t_sort = clock() - t0;
+        count_tree(root, &f, &d);
+        n_files = f; n_dirs = d;
+        snprintf(status_msg, sizeof status_msg, "Neu eingelesen: %s%s", p->name,
+                 scan_aborted ? " (abgebrochen)" : "");
+        partial = NULL;
+    } else if (root) {
         clock_t t0 = clock();
         finish_dir(root);
         t_sort = clock() - t0;
@@ -1976,6 +2073,247 @@ static void colors_window(void)
     ObjcAttachFormFunc(colwin, C_OK,     col_button, NULL);
 }
 
+/* ---- re-read one folder only ------------------------------------------------------ */
+static void hist_purge(Node **st, int *n, const Node *d)
+{
+    int i, j;
+    for (i = j = 0; i < *n; i++)
+        if (st[i] == d || !is_under(st[i], d)) st[j++] = st[i];
+    *n = j;
+}
+
+static void refresh(void);
+
+static void rescan_dir(Node *d)
+{
+    if (scanning || !d || !d->isdir) return;
+    if (d == root) { refresh(); return; }
+    search_clear();
+    partial = d;
+    partial_old = d->size;
+    if (sel && is_under(sel, d)) sel = NULL;
+    if (view_root != d && is_under(view_root, d)) view_root = d;
+    hist_purge(hist_back, &nback, d);
+    hist_purge(hist_fwd, &nfwd, d);
+    d->child = NULL;                     /* old children stay in the pool, unlinked */
+    d->todo = NULL;
+    todo = d;
+    oom = 0; scan_aborted = 0;
+    scanning = 1;
+    t_step = t_node = t_hue = 0;
+    probing = probed = show_timing;
+    scan_t0 = clock();
+    status_msg[0] = 0;
+    graf_mouse(BUSYBEE, 0L);
+    update_title(); update_info();
+    lists_refresh();
+}
+
+/* ---- search by name ---------------------------------------------------------------- */
+static Node **matches;
+static long   nmatch, capmatch, match_idx = -1;
+static char   search_str[32];
+
+static int ci_strstr(const char *h, const char *n)
+{
+    int ln = (int)strlen(n);
+    if (!ln) return 0;
+    for (; *h; h++) {
+        int i = 0;
+        while (i < ln && h[i] && ci_char((unsigned char)h[i]) == ci_char((unsigned char)n[i])) i++;
+        if (i == ln) return 1;
+    }
+    return 0;
+}
+
+static int search_mark(Node *n, const char *pat)
+{
+    Node *c;
+    int hit = 0;
+    n->flags &= ~(NF_MATCH | NF_HASMATCH);
+    if (n != root && !(n->flags & NF_FREE) && pat[0] && ci_strstr(n->name, pat)) {
+        n->flags |= NF_MATCH;
+        if (nmatch >= capmatch) {
+            long nc = capmatch + 256;
+            Node **m = (Node **)realloc(matches, nc * sizeof(Node *));
+            if (m) { matches = m; capmatch = nc; }
+        }
+        if (nmatch < capmatch) matches[nmatch++] = n;
+        hit = 1;
+    }
+    for (c = n->child; c; c = c->next)
+        if (search_mark(c, pat)) { n->flags |= NF_HASMATCH; hit = 1; }
+    return hit;
+}
+
+static void search_clear(void)
+{
+    nmatch = 0; match_idx = -1;
+    if (search_str[0] && root) { search_str[0] = 0; search_mark(root, ""); }
+    search_str[0] = 0;
+}
+
+static void search_goto(long i)
+{
+    Node *m;
+    if (!nmatch || scanning) return;
+    match_idx = (i % nmatch + nmatch) % nmatch;
+    m = matches[match_idx];
+    if (m->isdir) set_view(m, 1);
+    else {
+        if (m->parent) set_view(m->parent, 1);
+        select_node(m);
+    }
+    snprintf(status_msg, sizeof status_msg, "Suche \"%s\": Treffer %ld von %ld  (N: n" AE "chster)",
+             search_str, match_idx + 1, nmatch);
+    update_info();
+}
+
+static void search_run(const char *pat)
+{
+    if (!root || scanning) return;
+    nmatch = 0; match_idx = -1;
+    strncpy(search_str, pat, sizeof search_str - 1);
+    search_str[sizeof search_str - 1] = 0;
+    search_mark(root, search_str);
+    redraw_all();
+    if (nmatch) search_goto(0);
+    else {
+        snprintf(status_msg, sizeof status_msg, search_str[0] ? "Suche \"%s\": nichts gefunden"
+                                                              : "Suche aufgehoben", search_str);
+        update_info();
+    }
+}
+
+/* search window: one text field, Suchen / Aufheben / Abbruch */
+enum { F_ROOT, F_LABEL, F_TEXT, F_FIND, F_CLEAR, F_CANCEL, F_NOBJ };
+static OBJECT  findtree[F_NOBJ];
+static TEDINFO find_ted;
+static char    find_txt[31], find_tmpl[31], find_valid[31];
+static WINDOW *findwin;
+
+static void __CDECL find_button(WINDOW *win, int index, int mode, void *data)
+{
+    int n;
+    ObjcChange(OC_FORM, win, index, OS_NORMAL, FALSE);
+    ApplWrite(_AESapid, WM_DESTROY, win->handle, 0, 0, 0, 0);
+    if (index == F_CANCEL) return;
+    if (index == F_CLEAR) find_txt[0] = 0;
+    n = (int)strlen(find_txt);
+    while (n > 0 && find_txt[n - 1] == ' ') find_txt[--n] = 0;
+    search_run(find_txt);
+}
+
+static void __CDECL findwin_destroy(WINDOW *win, short buff[8])
+{
+    findwin = NULL;
+}
+
+static void search_window(void)
+{
+    static char label[] = "Dateiname enth" AE "lt:";
+    static char b1[] = "Suchen", b2[] = "Aufheben", b3[] = "Abbruch";
+    OBJECT *o = findtree;
+    int bh = ch + 4, W = 36 * cw, H = 5 * ch + bh, i;
+
+    if (!root || scanning) return;
+    if (findwin) { WindSet(findwin, WF_TOP, 0, 0, 0, 0); return; }
+    memset(o, 0, sizeof findtree);
+    for (i = 0; i < 30; i++) { find_tmpl[i] = '_'; find_valid[i] = 'X'; }
+    find_tmpl[30] = find_valid[30] = 0;
+    strcpy(find_txt, search_str);
+    find_ted.te_ptext = find_txt; find_ted.te_ptmplt = find_tmpl; find_ted.te_pvalid = find_valid;
+    find_ted.te_font = 3; find_ted.te_just = 0; find_ted.te_color = 0x1180;
+    find_ted.te_thickness = -1; find_ted.te_txtlen = 31; find_ted.te_tmplen = 31;
+
+    o[0].ob_next = -1; o[0].ob_head = F_LABEL; o[0].ob_tail = F_CANCEL;
+    o[0].ob_type = G_BOX; o[0].ob_spec.index = 0x00001100L; o[0].ob_width = W; o[0].ob_height = H;
+    o[F_LABEL].ob_next = F_TEXT; o[F_LABEL].ob_head = o[F_LABEL].ob_tail = -1;
+    o[F_LABEL].ob_type = G_STRING; o[F_LABEL].ob_spec.free_string = label;
+    o[F_LABEL].ob_x = 2 * cw; o[F_LABEL].ob_y = ch / 2; o[F_LABEL].ob_width = 20 * cw; o[F_LABEL].ob_height = ch;
+    o[F_TEXT].ob_next = F_FIND; o[F_TEXT].ob_head = o[F_TEXT].ob_tail = -1;
+    o[F_TEXT].ob_type = G_FTEXT; o[F_TEXT].ob_flags = OF_EDITABLE;
+    o[F_TEXT].ob_spec.tedinfo = &find_ted;
+    o[F_TEXT].ob_x = 3 * cw; o[F_TEXT].ob_y = 2 * ch; o[F_TEXT].ob_width = 30 * cw; o[F_TEXT].ob_height = ch;
+    {
+        static char *bt[3];
+        int k;
+        bt[0] = b1; bt[1] = b2; bt[2] = b3;
+        for (k = 0; k < 3; k++) {
+            OBJECT *b = &o[F_FIND + k];
+            b->ob_next = k == 2 ? 0 : F_FIND + k + 1; b->ob_head = b->ob_tail = -1;
+            b->ob_type = G_BUTTON; b->ob_flags = OF_SELECTABLE | OF_EXIT;
+            if (k == 0) b->ob_flags |= OF_DEFAULT;
+            if (k == 2) b->ob_flags |= OF_LASTOB;
+            b->ob_spec.free_string = bt[k];
+            b->ob_x = (2 + k * 11) * cw; b->ob_y = 4 * ch - ch / 2; b->ob_width = 10 * cw; b->ob_height = bh;
+        }
+    }
+    findwin = FormCreate(findtree, WAT_FORM, NULL, " " APPNAME ": Suchen ", NULL, TRUE, FALSE);
+    if (!findwin) return;
+    EvntAdd(findwin, WM_DESTROY, findwin_destroy, EV_TOP);
+    ObjcAttachFormFunc(findwin, F_FIND,   find_button, NULL);
+    ObjcAttachFormFunc(findwin, F_CLEAR,  find_button, NULL);
+    ObjcAttachFormFunc(findwin, F_CANCEL, find_button, NULL);
+}
+
+/* ---- export the current view as a list ------------------------------------------- */
+static void u64_dec(u64 v, char *buf)
+{
+    char t[24];
+    int i = 0, j = 0;
+    do { t[i++] = (char)('0' + (int)(v % 10)); v /= 10; } while (v);
+    while (i) buf[j++] = t[--i];
+    buf[j] = 0;
+}
+
+static long export_node(FILE *f, const Node *n)
+{
+    char path[PATHLEN], num[24];
+    const Node *c;
+    long cnt = 0;
+    if (n->flags & NF_FREE) return 0;
+    if (!build_path(n, path, sizeof path)) return 0;
+    u64_dec(n->size, num);
+    fprintf(f, "%s;%c;%s\n", num, n->isdir ? 'D' : 'F', path);
+    cnt++;
+    for (c = n->child; c; c = c->next) cnt += export_node(f, c);
+    return cnt;
+}
+
+static void export_list(void)
+{
+    static char epath[PATHLEN], ename[260];
+    char full[PATHLEN + 260];
+    FILE *f;
+    long cnt;
+    int r, len;
+
+    if (!view_root || scanning) return;
+    if (!epath[0]) sprintf(epath, "%c:\\", 'A' + (int)Dgetdrv());
+    if (!ename[0]) strcpy(ename, "DXMAP.TXT");
+    r = FselInput(epath, ename, "*.TXT", APPNAME ": Liste exportieren", NULL, NULL);
+    post_full_redraw();
+    if (!r || !ename[0]) return;
+    len = (int)strlen(epath);
+    if (len + strlen(ename) + 2 >= sizeof full) return;
+    strcpy(full, epath);
+    if (len && full[len - 1] != '\\') strcat(full, "\\");
+    strcat(full, ename);
+    if (file_exists(full) &&
+        FormAlert(2, "[2][Die Datei existiert.|" "\232" "berschreiben?][Ja|Nein]") != 1) return;
+    f = fopen(full, "w");
+    if (!f) { err_alert("Export fehlgeschlagen", ename, -36L); return; }
+    mouse_busy(1);
+    fprintf(f, "Bytes;Art;Pfad\n");
+    cnt = export_node(f, view_root);
+    r = fclose(f);
+    mouse_busy(0);
+    if (r != 0) { err_alert("Export fehlgeschlagen", ename, -1L); return; }
+    snprintf(status_msg, sizeof status_msg, "Exportiert: %ld Eintr" AE "ge nach %s", cnt, full);
+    update_info();
+}
+
 static void refresh(void)
 {
     char p[PATHLEN];
@@ -2017,12 +2355,14 @@ static void set_min_px(int step)               /* step -1 / +1 through min_steps
  * Abbruch (or the closer) throws them away.
  * ------------------------------------------------------------------------------- */
 enum { S_ROOT, S_T1, S_CB_DIRS, S_L_DIRS, S_CB_CUSH, S_L_CUSH, S_L_MIN, S_POP_MIN,
-       S_T2, S_CB_HID, S_L_HID, S_NOTE, S_SAVE, S_CANCEL, S_OK, S_NOBJ };
+       S_T2, S_CB_HID, S_L_HID, S_NOTE, S_L_EXCL, S_EXCL, S_SAVE, S_CANCEL, S_OK, S_NOBJ };
 
 static OBJECT  settree[S_NOBJ];
 static WINDOW *setwin;
 static int     t_dirs, t_cush, t_hid, t_min;
 static char    pop_txt[32];
+static TEDINFO excl_ted;                              /* editable exclusion list */
+static char    t_excl[37], excl_tmpl[37], excl_valid[37];
 static char    inf_path[PATHLEN];
 
 static void sobj(int i, int next, int head, int tail, int type, int flags, int state,
@@ -2053,12 +2393,13 @@ static void build_settings(void)
     static char l_min[]  = "Mindestgr" OE "\236e:";
     static char l_hid[]  = "Versteckte Dateien mitz" AE "hlen";
     static char note[]   = "(gilt beim n" AE "chsten Scan)";
+    static char l_excl[] = "Nicht scannen (Ordner/Pfade, ; trennt):";
     static char b_save[] = "Sichern", b_cancel[] = "Abbruch", b_ok[] = "OK";
     int Y = ch / 2;                                       /* half a text line */
     int cb = ch;                                          /* checkbox: square */
     int lx = 4 * cw + cb;                                 /* label x */
     int bh = ch + 4;
-    int W = 40 * cw, H = 27 * Y + bh;
+    int W = 42 * cw, H = 33 * Y + bh, i;
     int cflag = cushion_ok ? 0 : OS_DISABLED;
 
     sobj(S_ROOT,   -1, S_T1, S_OK, G_BOX, OF_NONE, OS_NORMAL, 0x00001100L, NULL, 0, 0, W, H);
@@ -2072,11 +2413,20 @@ static void build_settings(void)
     sobj(S_T2,      S_CB_HID,  -1, -1, G_STRING, OF_NONE, OS_NORMAL, 0, t2, 2 * cw, 15 * Y, 4 * cw, ch);
     sobj(S_CB_HID,  S_L_HID,   -1, -1, G_BOXCHAR, OF_TOUCHEXIT, OS_NORMAL, CB_SPEC(0), NULL, 3 * cw, 18 * Y, cb, cb);
     sobj(S_L_HID,   S_NOTE,    -1, -1, G_STRING, OF_TOUCHEXIT, OS_NORMAL, 0, l_hid, lx, 18 * Y, 28 * cw, ch);
-    sobj(S_NOTE,    S_SAVE,    -1, -1, G_STRING, OF_NONE, OS_NORMAL, 0, note, lx, 20 * Y, 26 * cw, ch);
-    sobj(S_SAVE,    S_CANCEL,  -1, -1, G_BUTTON, OF_SELECTABLE | OF_EXIT, OS_NORMAL, 0, b_save, 2 * cw, 24 * Y, 10 * cw, bh);
-    sobj(S_CANCEL,  S_OK,      -1, -1, G_BUTTON, OF_SELECTABLE | OF_EXIT, OS_NORMAL, 0, b_cancel, 15 * cw, 24 * Y, 10 * cw, bh);
+    sobj(S_NOTE,    S_L_EXCL,  -1, -1, G_STRING, OF_NONE, OS_NORMAL, 0, note, lx, 20 * Y, 26 * cw, ch);
+    sobj(S_L_EXCL,  S_EXCL,    -1, -1, G_STRING, OF_NONE, OS_NORMAL, 0, l_excl, 3 * cw, 23 * Y, 39 * cw, ch);
+    for (i = 0; i < 36; i++) { excl_tmpl[i] = '_'; excl_valid[i] = 'X'; }
+    excl_tmpl[36] = excl_valid[36] = 0;
+    excl_ted.te_ptext = t_excl; excl_ted.te_ptmplt = excl_tmpl; excl_ted.te_pvalid = excl_valid;
+    excl_ted.te_font = 3; excl_ted.te_just = 0; excl_ted.te_color = 0x1180;
+    excl_ted.te_thickness = -1; excl_ted.te_txtlen = 37; excl_ted.te_tmplen = 37;
+    settree[S_EXCL].ob_spec.tedinfo = &excl_ted;
+    sobj(S_EXCL,    S_SAVE,    -1, -1, G_FTEXT, OF_EDITABLE, OS_NORMAL, (long)&excl_ted, NULL,
+         3 * cw, 25 * Y + 2, 36 * cw, ch);
+    sobj(S_SAVE,    S_CANCEL,  -1, -1, G_BUTTON, OF_SELECTABLE | OF_EXIT, OS_NORMAL, 0, b_save, 2 * cw, 29 * Y, 10 * cw, bh);
+    sobj(S_CANCEL,  S_OK,      -1, -1, G_BUTTON, OF_SELECTABLE | OF_EXIT, OS_NORMAL, 0, b_cancel, 16 * cw, 29 * Y, 10 * cw, bh);
     sobj(S_OK,      S_ROOT,    -1, -1, G_BUTTON, OF_SELECTABLE | OF_EXIT | OF_DEFAULT | OF_LASTOB,
-         OS_NORMAL, 0, b_ok, 28 * cw, 24 * Y, 10 * cw, bh);
+         OS_NORMAL, 0, b_ok, 30 * cw, 29 * Y, 10 * cw, bh);
 }
 
 static void settings_to_tree(void)
@@ -2085,6 +2435,7 @@ static void settings_to_tree(void)
     settree[S_CB_CUSH].ob_spec.index = CB_SPEC(t_cush);
     settree[S_CB_HID].ob_spec.index  = CB_SPEC(t_hid);
     set_pop_txt(t_min);
+    strncpy(t_excl, excl_str, 36); t_excl[36] = 0;
 }
 
 static void apply_settings(void)
@@ -2096,6 +2447,12 @@ static void apply_settings(void)
     min_px      = t_min;
     show_hidden = t_hid;
     scan_mask   = show_hidden ? 0x17 : 0x10;
+    {
+        int n = (int)strlen(t_excl);
+        while (n > 0 && t_excl[n - 1] == ' ') t_excl[--n] = 0;
+        strcpy(excl_str, t_excl);
+        parse_excl();
+    }
     if (recolor) {
         cushions_on = t_cush;
         MenuIcheck(mainwin, M_COLOR, cushions_on);
@@ -2111,7 +2468,16 @@ static void load_settings(void)
     int v;
     FILE *f = fopen(inf_path, "r");
     if (!f) return;
-    while (fgets(line, sizeof line, f))
+    while (fgets(line, sizeof line, f)) {
+        if (!strncmp(line, "exclude=", 8)) {
+            int n;
+            strncpy(excl_str, line + 8, sizeof excl_str - 1);
+            excl_str[sizeof excl_str - 1] = 0;
+            n = (int)strlen(excl_str);
+            while (n > 0 && (excl_str[n - 1] == '\n' || excl_str[n - 1] == '\r')) excl_str[--n] = 0;
+            nexcl = -1;
+            continue;
+        }
         if (sscanf(line, "%23[^=]=%d", key, &v) == 2) {
             if      (!strcmp(key, "dirs"))     show_dirs = v != 0;
             else if (!strcmp(key, "cushions")) { if (cushion_ok) cushions_on = v != 0; }
@@ -2127,6 +2493,7 @@ static void load_settings(void)
                 if (k >= 0 && k < NNAMED && v >= 0 && v < NNAMED && key[5]) cat_color[k] = v;
             }
         }
+    }
     fclose(f);
     scan_mask = show_hidden ? 0x17 : 0x10;
 }
@@ -2138,7 +2505,7 @@ static int save_settings(void)
     int i;
     fprintf(f, "; " APPNAME " settings\ndirs=%d\ncushions=%d\nhidden=%d\nminpx=%d\n",
             show_dirs, cushions_on, show_hidden, min_px);
-    fprintf(f, "agecolor=%d\nfree=%d\n", age_mode, show_free);
+    fprintf(f, "agecolor=%d\nfree=%d\nexclude=%s\n", age_mode, show_free, excl_str);
     for (i = 0; i < NNAMED; i++) fprintf(f, "color%d=%d\n", i, cat_color[i]);
     return fclose(f) == 0;
 }
@@ -2397,6 +2764,7 @@ static void note_new_file(const char *dst, u64 size, u32 mtime)
 
 static void finish_op(void)
 {
+    if (nmatch) search_clear();
     update_title();
     relayout_redraw();
     update_info();
@@ -2830,18 +3198,31 @@ static void op_delete(Node *n)
 
 static void file_popup(Node *n, short mx, short my)
 {
-    static char *items[3] = { "  Kopieren...  ", "  Verschieben...  ", "  L" OE "schen  " };
+    static char *items[4] = { "  Kopieren...  ", "  Verschieben...  ", "  L" OE "schen  ",
+                              "  Ordner neu einlesen  " };
     int r;
 
     if (n->flags & NF_FREE) return;                 /* not a real file */
     busy = 1;
     popup_x = mx; popup_y = my;
     select_node(n);
-    r = run_popup_tree(items, 3, mx, my);
+    r = run_popup_tree(items, 4, mx, my);
+    busy = 0;
     if      (r == 0) op_copy(n);
     else if (r == 1) op_move(n);
     else if (r == 2) op_delete(n);
-    busy = 0;
+    else if (r == 3) rescan_dir(n->parent);
+}
+
+/* right click on a (lumped) folder cell: no file operations, but it can be re-read */
+static void dir_popup(Node *n, short mx, short my)
+{
+    static char *items[2] = { "  Ordner neu einlesen  ", "  Hineinzoomen  " };
+    int r;
+    select_node(n);
+    r = run_popup_tree(items, 2, mx, my);
+    if (r == 0) rescan_dir(n);
+    else if (r == 1) set_view(n, 1);
 }
 
 static OBJECT menutree[M_NOBJ];
@@ -2873,10 +3254,11 @@ static void build_menu(int scrw)
 {
     static char t0[] = " " APPNAME " ", t1[] = " Datei ", t2[] = " Ansicht ";
     static char i_info[]  = "  Info...  ^I  ";
-    static char i_open[]  = "  " OEC "ffnen...         ^O  ";
-    static char i_pref[]  = "  Einstellungen...  ^E  ";
-    static char i_quit[]  = "  Beenden           ^Q  ";
-    static char v[NV][48], sep1[48], sep2[48], sep3[48];
+    static char dv[ND][48], sep1[48];
+    static const char *dl[ND][2] = {
+        { OEC "ffnen...", "^O" }, { "Suchen...", "^F" }, { "Liste exportieren...", "^L" },
+        { NULL, NULL }, { "Einstellungen...", "^E" }, { NULL, NULL }, { "Beenden", "^Q" } };
+    static char v[NV][48], sep3[48];
     static const char *vl[NV][2] = {
         { "Farbmodus", "^C" }, { "Nach Alter f" AE "rben", "A" },
         { "Freien Speicher zeigen", "" }, { "Filter...", "F" }, { "Farben...", "" },
@@ -2890,8 +3272,7 @@ static void build_menu(int scrw)
     int barh = ch + 3;
     int l0 = (int)strlen(t0), l1 = (int)strlen(t1), l2 = (int)strlen(t2);
     int w0 = (int)strlen(i_info);
-    int w1 = (int)strlen(i_pref);
-    int w2 = 0, ml = 0, mk = 0;
+    int w1 = 0, w2 = 0, ml = 0, mk = 0;
     int tx0 = 0, tx1 = l0 * cw, tx2 = (l0 + l1) * cw;
     int base = cw;
     int i;
@@ -2902,8 +3283,17 @@ static void build_menu(int scrw)
             if ((int)strlen(vl[i][1]) > mk) mk = (int)strlen(vl[i][1]);
         }
     w2 = 2 + ml + 2 + mk + 2;
-    for (i = 0; i < w1; i++) sep1[i] = sep2[i] = '-';
-    sep1[w1] = sep2[w1] = 0;
+    ml = mk = 0;
+    for (i = 0; i < ND; i++)
+        if (dl[i][0]) {
+            if ((int)strlen(dl[i][0]) > ml) ml = (int)strlen(dl[i][0]);
+            if ((int)strlen(dl[i][1]) > mk) mk = (int)strlen(dl[i][1]);
+        }
+    w1 = 2 + ml + 2 + mk + 2;
+    for (i = 0; i < w1; i++) sep1[i] = '-';
+    sep1[w1] = 0;
+    for (i = 0; i < ND; i++)
+        if (dl[i][0]) mitem(dv[i], dl[i][0], dl[i][1], w1);
     for (i = 0; i < w2; i++) sep3[i] = '-';
     sep3[w2] = 0;
     for (i = 0; i < NV; i++)
@@ -2915,23 +3305,25 @@ static void build_menu(int scrw)
     obj(3, 4, -1, -1, G_TITLE, OF_NONE, 0, 0L, t0, tx0, 0, l0 * cw, barh);
     obj(4, 5, -1, -1, G_TITLE, OF_NONE, 0, 0L, t1, tx1, 0, l1 * cw, barh);
     obj(5, 2, -1, -1, G_TITLE, OF_NONE, 0, 0L, t2, tx2, 0, l2 * cw, barh);
-    obj(6, 0, 7, 15, G_IBOX, OF_NONE, 0, 0L, NULL, 0, barh, scrw, NV * ch);
+    obj(6, 0, 7, ABOX, G_IBOX, OF_NONE, 0, 0L, NULL, 0, barh, scrw, NV * ch);
 
     obj(7, 9, 8, 8, G_BOX, OF_NONE, 0, 0x00FF1100L, NULL, base + tx0, 0, w0 * cw, ch);
     obj(M_INFO, 7, -1, -1, G_STRING, OF_NONE, 0, 0L, i_info, 0, 0, w0 * cw, ch);
 
-    obj(9, 15, 10, 14, G_BOX, OF_NONE, 0, 0x00FF1100L, NULL, base + tx1, 0, w1 * cw, 5 * ch);
-    obj(M_OPEN, 11, -1, -1, G_STRING, OF_NONE, 0, 0L, i_open, 0, 0 * ch, w1 * cw, ch);
-    obj(11, 12, -1, -1, G_STRING, OF_NONE, OS_DISABLED, 0L, sep1, 0, 1 * ch, w1 * cw, ch);
-    obj(M_PREF, 13, -1, -1, G_STRING, OF_NONE, 0, 0L, i_pref, 0, 2 * ch, w1 * cw, ch);
-    obj(13, 14, -1, -1, G_STRING, OF_NONE, OS_DISABLED, 0L, sep2, 0, 3 * ch, w1 * cw, ch);
-    obj(M_QUIT, 9, -1, -1, G_STRING, OF_NONE, 0, 0L, i_quit, 0, 4 * ch, w1 * cw, ch);
+    obj(9, ABOX, DM(0), DM(ND - 1), G_BOX, OF_NONE, 0, 0x00FF1100L, NULL, base + tx1, 0, w1 * cw, ND * ch);
+    for (i = 0; i < ND; i++) {
+        int o = DM(i), last = (i == ND - 1);
+        if (dl[i][0])
+            obj(o, last ? 9 : o + 1, -1, -1, G_STRING, OF_NONE, 0, 0L, dv[i], 0, i * ch, w1 * cw, ch);
+        else
+            obj(o, o + 1, -1, -1, G_STRING, OF_NONE, OS_DISABLED, 0L, sep1, 0, i * ch, w1 * cw, ch);
+    }
 
-    obj(15, 6, VM(0), VM(NV - 1), G_BOX, OF_NONE, 0, 0x00FF1100L, NULL, base + tx2, 0, w2 * cw, NV * ch);
+    obj(ABOX, 6, VM(0), VM(NV - 1), G_BOX, OF_NONE, 0, 0x00FF1100L, NULL, base + tx2, 0, w2 * cw, NV * ch);
     for (i = 0; i < NV; i++) {
         int o = VM(i), last = (i == NV - 1);
         if (vl[i][0])
-            obj(o, last ? 15 : o + 1, -1, -1, G_STRING, last ? OF_LASTOB : OF_NONE, 0, 0L,
+            obj(o, last ? ABOX : o + 1, -1, -1, G_STRING, last ? OF_LASTOB : OF_NONE, 0, 0L,
                 v[i], 0, i * ch, w2 * cw, ch);
         else
             obj(o, o + 1, -1, -1, G_STRING, OF_NONE, OS_DISABLED, 0L, sep3, 0, i * ch, w2 * cw, ch);
@@ -3091,7 +3483,7 @@ static void __CDECL menu_hilight(APPvar *ap, WINDOW *win, int title, int item)
 
 static void redraw_menu_area(WINDOW *win)
 {
-    static const int boxes[] = { 7, 9, 15 };
+    static const int boxes[] = { 7, 9, ABOX };
     short x, y, w, h;
     int i, hmax = 0;
     for (i = 0; i < 3; i++)
@@ -3116,6 +3508,13 @@ static void __CDECL mi_open(WINDOW *win, int index, int ttl, void *data)
 {
     menu_done(win, ttl);
     if (!scanning) choose_folder();
+}
+
+static void __CDECL mi_data(WINDOW *win, int index, int ttl, void *data)
+{
+    menu_done(win, ttl);
+    if (index == M_SEARCH) search_window();
+    else if (index == M_EXPORT) export_list();
 }
 
 static void __CDECL mi_pref(WINDOW *win, int index, int ttl, void *data)
@@ -3240,6 +3639,8 @@ static void __CDECL on_key(WINDOW *win, short buff[8])
         case 0x12: settings(); return;                                    /* ^E */
         case 0x10: ApplWrite(_AESapid, WM_DESTROY, mainwin->handle, 0, 0, 0, 0); return;  /* ^Q */
         case 0x22: open_list(LW_TOP); return;                             /* ^G */
+        case 0x21: search_window(); return;                               /* ^F */
+        case 0x26: export_list(); return;                                 /* ^L */
         case 0x30: open_list(LW_TREE); return;                            /* ^B */
         case 0x2E: toggle_colors(); return;                               /* ^C */
         case 0x13: refresh(); return;                                     /* ^R */
@@ -3268,6 +3669,7 @@ static void __CDECL on_key(WINDOW *win, short buff[8])
     case '-': set_min_px(-1); break;
     case 'G': show_dirs = !show_dirs; relayout_redraw(); break;
     case 'A': toggle_age(); break;
+    case 'N': search_goto(match_idx + 1); break;
     case 'F': if (!scanning && root) { short x, y, d; graf_mkstate(&x, &y, &d, &d); filter_menu(x, y); } break;
     case '\r': case '\n': zoom_in(); break;
     case 0x08: zoom_out(); break;
@@ -3293,7 +3695,8 @@ static void __CDECL on_click(WINDOW *win, short buff[8])
         const Cell *c = &cells[i];
         if (mx >= c->x && mx < c->x + c->w && my >= c->y && my < c->y + c->h) {
             if (mb & 2) {
-                file_popup(c->n, mx, my);
+                if (c->n->isdir) dir_popup(c->n, mx, my);
+                else             file_popup(c->n, mx, my);
             } else {
                 select_node(c->n);
                 if (evnt.nb_click >= 2) zoom_in();
@@ -3351,6 +3754,8 @@ int main(int argc, char **argv)
     ObjcAttachMenuFunc(mainwin, M_INFO,    mi_info,    NULL);
     ObjcAttachMenuFunc(mainwin, M_OPEN,    mi_open,    NULL);
     ObjcAttachMenuFunc(mainwin, M_PREF,    mi_pref,    NULL);
+    ObjcAttachMenuFunc(mainwin, M_SEARCH,  mi_data,    NULL);
+    ObjcAttachMenuFunc(mainwin, M_EXPORT,  mi_data,    NULL);
     ObjcAttachMenuFunc(mainwin, M_QUIT,    mi_quit,    NULL);
     ObjcAttachMenuFunc(mainwin, M_COLOR,   mi_color,   NULL);
     ObjcAttachMenuFunc(mainwin, M_REFRESH, mi_refresh, NULL);

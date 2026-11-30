@@ -30,6 +30,10 @@ und *Map*.
 - Fenster *Größte Dateien* (die 50 größten der aktuellen Ansicht) und *Baumansicht*
   (Ordnerbaum mit Größen und Prozentanteilen), beide mit der Treemap gekoppelt
 - Kopieren, Verschieben und Löschen von Dateien per Rechtsklick
+- Einzelnen Ordner neu einlesen statt alles neu zu scannen
+- Ausschlussliste für Ordner, die nie gescannt werden (z. B. `U:\PROC` unter MiNT)
+- Suche nach Dateinamen mit Markierung der Treffer in der Treemap
+- Export der aktuellen Ansicht als Liste (Textdatei, Semikolon-getrennt)
 - Statusleiste mit Pfad und Größe der gewählten Datei
 - Einstellungsfenster, Einstellungen dauerhaft in `DXMAP.INF`
 - Zeitmessung der einzelnen Phasen (Scan, Sortieren, Layout, Zeichnen)
@@ -82,7 +86,8 @@ oder per Ziehen eines Ordners auf das Programm-Icon am Desktop.
 |---|---|
 | Linksklick auf Kachel | Datei bzw. Ordner wählen; Pfad und Größe erscheinen in der Statusleiste, der Ordner der Datei wird gestrichelt umrandet |
 | Doppelklick | eine Ebene tiefer zoomen, in den Ordner, der die Kachel enthält |
-| Rechtsklick auf Datei | Popup *Kopieren… / Verschieben… / Löschen* |
+| Rechtsklick auf Datei | Popup *Kopieren… / Verschieben… / Löschen / Ordner neu einlesen* |
+| Rechtsklick auf graue Ordnerkachel | Popup *Ordner neu einlesen / Hineinzoomen* |
 | Klick in die Pfadleiste | direkt in diesen Ordner springen |
 
 Beim Kopieren und Verschieben wird das Ziel über aufklappende Popups gewählt:
@@ -98,6 +103,9 @@ wird danach ohne neuen Scan angepasst.
 | **Strg+O** / **O** | Ordner öffnen (neuer Scan) |
 | **Strg+R** / **R** | aktualisieren (denselben Ordner neu scannen) |
 | **Strg+E** | Einstellungen |
+| **Strg+F** | Suchen |
+| **N** | zum nächsten Suchtreffer |
+| **Strg+L** | Liste exportieren |
 | **Esc** | laufenden Scan abbrechen (Ergebnis wird als unvollständig markiert) |
 | **Return** | eine Ebene tiefer zoomen (wie Doppelklick) |
 | **Backspace** | eine Ebene heraus |
@@ -119,7 +127,8 @@ wird danach ohne neuen Scan angepasst.
 ### Menü
 
 - **DxMap → Info…** (^I)
-- **Datei → Öffnen…** (^O), **Einstellungen…** (^E), **Beenden** (^Q)
+- **Datei → Öffnen…** (^O), **Suchen…** (^F), **Liste exportieren…** (^L),
+  **Einstellungen…** (^E), **Beenden** (^Q)
 - **Ansicht → Farbmodus** (^C, Kissen-Schattierung mit Häkchen), **Nach Alter färben** (A),
   **Freien Speicher zeigen**, **Filter…** (F), **Farben…**, **Aktualisieren** (^R),
   **Hineinzoomen**, **Eine Ebene hoch**, **Zurück**, **Vor**, **Ganz nach oben**,
@@ -162,6 +171,22 @@ gefilterten Dateien. *Alle anzeigen* hebt den Filter auf.
 der freie Platz als schraffierte Kachel. Der Titel zeigt dann belegten und freien
 Platz. Für `U:\` unter MiNT und für einzelne Ordner entfällt die Kachel.
 
+### Ordner neu einlesen, Suchen, Exportieren
+
+**Ordner neu einlesen** (Rechtsklick) liest nur diesen Ordner samt Unterordnern neu
+ein; Größen und Sortierung der übergeordneten Ordner werden angepasst. Bei langen
+Scans spart das viel Zeit, wenn sich nur ein Teil geändert hat.
+
+**Suchen…** (^F) öffnet ein Fenster mit einem Eingabefeld. Gesucht wird ohne Rücksicht
+auf Groß-/Kleinschreibung nach Datei- und Ordnernamen, die den Text enthalten. Treffer
+erhalten in der Treemap einen gelben Rahmen (Monochrom: gestrichelt), ebenso graue
+Ordnerkacheln, in denen Treffer stecken. DxMap springt zum ersten Treffer; **N** geht
+zum nächsten. *Aufheben* entfernt die Markierungen.
+
+**Liste exportieren…** (^L) schreibt alle Ordner und Dateien der aktuellen Ansicht in
+eine Textdatei, eine Zeile pro Eintrag: `Bytes;Art;Pfad` mit `D` für Ordner und `F`
+für Dateien. Die Datei lässt sich in jede Tabellenkalkulation laden.
+
 ### Einstellungen
 
 *Datei → Einstellungen…* öffnet ein eigenes Fenster:
@@ -170,6 +195,9 @@ Platz. Für `U:\` unter MiNT und für einzelne Ordner entfällt die Kachel.
 - **Kissen-Schattierung (Farbmodus)** – nur ab 256 Farben wählbar
 - **Mindestgröße** – Popup-Liste 1 bis 16 Pixel (1 = jede Datei einzeln)
 - **Versteckte Dateien mitzählen** – gilt ab dem nächsten Scan
+- **Nicht scannen** – Ausschlussliste, durch `;` getrennt. Ein Eintrag mit `:` oder
+  `\` ist ein vollständiger Pfad (`U:\PROC`), sonst ein Ordnername, der überall
+  übersprungen wird (`.git`). Voreinstellung: `U:\PROC;U:\KERN;U:\DEV`
 
 **OK** übernimmt, **Abbruch** verwirft, **Sichern** übernimmt und schreibt
 `DXMAP.INF` in das Verzeichnis, aus dem DxMap gestartet wurde. Die Datei wird beim
@@ -183,6 +211,7 @@ hidden=1
 minpx=2
 agecolor=0
 free=1
+exclude=U:\PROC;U:\KERN;U:\DEV
 color0=0
 color1=1
 ...
