@@ -16,8 +16,8 @@
 
 ## 3. Funktionen, die vermutlich fehlen
 
-- [ ] Bedienung sichtbar machen: Zoom, Esc, T, D, + und − gibt es nur als Tasten. Sie stehen weder im Menü noch in der Info-Box. Menüeinträge wie „Ansicht → Hineinzoomen / Eine Ebene hoch“ und Kürzel im Menütext („Öffnen… ^O“) würden helfen.
-- [ ] Ordner per Drag & Drop oder VA_START: Ziehst du einen Ordner auf das Fenster oder auf das Programm-Icon, während DxMap läuft, passiert nichts. Nur beim Start wird ein Pfad als Argument gelesen. Für beides gibt es Atari-Standardprotokolle, WinDom hat in examples/frame/dragdrop.c ein Beispiel.
+- [x] Bedienung sichtbar machen: Zoom, Esc, T, D, + und − gibt es nur als Tasten. Sie stehen weder im Menü noch in der Info-Box. Menüeinträge wie „Ansicht → Hineinzoomen / Eine Ebene hoch“ und Kürzel im Menütext („Öffnen… ^O“) würden helfen.
+- [x] Ordner per Drag & Drop oder VA_START: Ziehst du einen Ordner auf das Fenster oder auf das Programm-Icon, während DxMap läuft, passiert nichts. Nur beim Start wird ein Pfad als Argument gelesen. Für beides gibt es Atari-Standardprotokolle, WinDom hat in examples/frame/dragdrop.c ein Beispiel.
 - [ ] Dateiname beim Überfahren: Eine Sprechblase (BubbleGEM, WinDom hat examples/bubble) oder ein Live-Update der Statuszeile, ohne dass man klicken muss.
 - [ ] Dateioperationen auch für Ordner: Der Rechtsklick funktioniert nur bei Dateien. Ordner lassen sich nicht löschen, kopieren oder verschieben. Nützlich wäre außerdem „Im Desktop zeigen“ bzw. „Öffnen“ über das AV-Protokoll.
 - [ ] Legende der Dateitypen mit Anteilen: Welche Farbe ist was, und wie viel Platz belegt sie? Stand schon auf der alten Liste.

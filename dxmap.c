@@ -37,6 +37,11 @@ long _stksize = 32768L;
 #define OEC "\231"
 
 #define APPNAME     "DxMap"
+
+/* user interface language: lang_cfg 0 = automatic (_AKP cookie), 1 = German, 2 = English;
+ * lang_en is decided once at start (menus and windows are built from it) */
+static int lang_cfg, lang_en;
+#define L(de, en)   (lang_en ? (en) : (de))
 #define APPVERSION  "0.1.0"
 
 typedef unsigned long long u64;
@@ -184,13 +189,22 @@ static int   busy, use_mint;
 #define NV         16
 #define M_NOBJ     VM(NV)
 
-static const char *cat_name[NCAT] = {
+static const char *cat_name_de[NCAT] = {
     "Ohne Endung", "Programme", "Archive/Disk-Images", "Konfiguration", "Bilder",
     "Musik/Klang", "Video/Animation", "Texte/Dokumente", "Quelltexte",
     "System/Treiber/Fonts", "Daten", "Tempor" "\204" "r/Backup", "Unbekannte Endung" };
-static const char *col_name[NNAMED] = {
+static const char *cat_name_en[NCAT] = {
+    "No extension", "Programs", "Archives/disk images", "Configuration", "Pictures",
+    "Music/sound", "Video/animation", "Texts/documents", "Source code",
+    "System/drivers/fonts", "Data", "Temporary/backup", "Unknown extension" };
+static const char *col_name_de[NNAMED] = {
     "Grau", "Rot", "Orange", "Gelb", "Gelbgr" "\201" "n", "Gr" "\201" "n", "T" "\201" "rkis",
     "Cyan", "Himmelblau", "Blau", "Violett", "Magenta" };
+static const char *col_name_en[NNAMED] = {
+    "Grey", "Red", "Orange", "Yellow", "Yellow-green", "Green", "Turquoise",
+    "Cyan", "Sky blue", "Blue", "Violet", "Magenta" };
+#define cat_name  (lang_en ? cat_name_en : cat_name_de)
+#define col_name  (lang_en ? col_name_en : col_name_de)
 
 static void fmt_size(u64 s, char *buf)
 {
@@ -1269,10 +1283,11 @@ static void __CDECL evnt_draw(WINDOW *win, short buff[8])
         if (scanning || layout_pending)
             ;
         else if (view_root)
-            v_gtext(vh, work.g_x + cw, work.g_y + BAR_H + 2 * ch, "(leer)");
+            v_gtext(vh, work.g_x + cw, work.g_y + BAR_H + 2 * ch, L("(leer)", "(empty)"));
         else
             v_gtext(vh, work.g_x + cw, work.g_y + BAR_H + 2 * ch,
-                    "Datei > " "\231" "ffnen: Laufwerk oder Ordner w" "\204" "hlen");
+                    L("Datei > " "\231" "ffnen: Laufwerk oder Ordner w" "\204" "hlen",
+                      "File > Open: choose a drive or folder"));
     }
 
     if (cushions_on) vsf_interior(vh, FIS_SOLID);
@@ -1315,15 +1330,16 @@ static void update_title(void)
         if (free_node && free_node->parent == view_root) {
             char fs[24];
             fmt_size(free_node->size, fs);
-            strcat(sz, ", frei ");
+            strcat(sz, L(", frei ", ", free "));
             strcat(sz, fs);
         }
         if (scanning) snprintf(title, sizeof title, " %s: %s ", APPNAME, path);
         else {
             u32 f = 0, d = 0;                    /* counts of the current view (zoom!) */
             count_tree(view_root, &f, &d);
-            snprintf(title, sizeof title, " %s: %s  (%s, %lu Dateien, %lu Ordner)%s ",
-                     APPNAME, path, sz, f, d, cells_full ? "  [Anzeige begrenzt]" : "");
+            snprintf(title, sizeof title, L(" %s: %s  (%s, %lu Dateien, %lu Ordner)%s ",
+                                            " %s: %s  (%s, %lu files, %lu folders)%s "),
+                     APPNAME, path, sz, f, d, cells_full ? L("  [Anzeige begrenzt]", "  [display limited]") : "");
         }
     } else
         snprintf(title, sizeof title, " %s ", APPNAME);
@@ -1342,26 +1358,30 @@ static void update_info(void)
     size_t cap = sizeof status_l;
 
     if (scanning)
-        snprintf(out, cap, "Scanne: %lu Dateien, %lu Ordner   (Esc = Abbruch)",
+        snprintf(out, cap, L("Scanne: %lu Dateien, %lu Ordner   (Esc = Abbruch)",
+                             "Scanning: %lu files, %lu folders   (Esc = cancel)"),
                  n_files, n_dirs);
     else if (oom)
-        snprintf(out, cap, "Speicher voll - Ergebnis unvollst" AE "ndig");
+        snprintf(out, cap, "%s", L("Speicher voll - Ergebnis unvollst" AE "ndig",
+                                   "Out of memory - result incomplete"));
     else if (status_msg[0])
         snprintf(out, cap, "%s", status_msg);
     else if (sel && (sel->flags & NF_FREE)) {
         fmt_size(sel->size, sz);
-        snprintf(out, cap, "Freier Speicher auf %s   %s (%lu %%)", root->name, sz,
+        snprintf(out, cap, L("Freier Speicher auf %s   %s (%lu %%)", "Free space on %s   %s (%lu %%)"),
+                 root->name, sz,
                  (unsigned long)(root->size ? sel->size * 100 / root->size : 0));
     } else if (sel) {
         build_path(sel, path, sizeof path);
         fmt_size(sel->size, sz);
         snprintf(out, cap, "%s   %s", path, sz);
     } else if (view_root)
-        snprintf(out, cap, "%lu Dateien, %lu Ordner   (Scan %lu.%lu s%s)", n_files, n_dirs,
+        snprintf(out, cap, L("%lu Dateien, %lu Ordner   (Scan %lu.%lu s%s)",
+                             "%lu files, %lu folders   (scan %lu.%lu s%s)"), n_files, n_dirs,
                  (unsigned long)(scan_ticks / 200), (unsigned long)(scan_ticks % 200 / 20),
-                 scan_aborted ? ", abgebrochen - unvollst" AE "ndig" : "");
+                 scan_aborted ? L(", abgebrochen - unvollst" AE "ndig", ", cancelled - incomplete") : "");
     else
-        snprintf(out, cap, "Kein Ordner gew" AE "hlt");
+        snprintf(out, cap, "%s", L("Kein Ordner gew" AE "hlt", "No folder chosen"));
 
     /* timing (key T) goes to the right part, so the file name stays visible */
     status_r[0] = 0;
@@ -1369,7 +1389,8 @@ static void update_info(void)
         char a[12], b[12], c[12], d[12];
         fmt_ticks(scan_ticks, a); fmt_ticks(t_sort, b);
         fmt_ticks(t_layout, c);   fmt_ticks(t_draw, d);
-        snprintf(status_r, sizeof status_r, "Scan %s  Sort %s  Layout %s  Zeichnen %s s  (%ld)",
+        snprintf(status_r, sizeof status_r, L("Scan %s  Sort %s  Layout %s  Zeichnen %s s  (%ld)",
+                                              "Scan %s  Sort %s  Layout %s  Draw %s s  (%ld)"),
                  a, b, c, d, ncells);
     }
 
@@ -1438,8 +1459,8 @@ static void finish_scan(void)
         t_sort = clock() - t0;
         count_tree(root, &f, &d);
         n_files = f; n_dirs = d;
-        snprintf(status_msg, sizeof status_msg, "Neu eingelesen: %s%s", p->name,
-                 scan_aborted ? " (abgebrochen)" : "");
+        snprintf(status_msg, sizeof status_msg, L("Neu eingelesen: %s%s", "Re-read: %s%s"), p->name,
+                 scan_aborted ? L(" (abgebrochen)", " (cancelled)") : "");
         partial = NULL;
     } else if (root) {
         clock_t t0 = clock();
@@ -1460,7 +1481,8 @@ static void choose_folder(void)
 
     if (!fpath[0]) sprintf(fpath, "%c:\\", 'A' + (int)Dgetdrv());
     fname[0] = 0;
-    r = FselInput(fpath, fname, "*.*", APPNAME ": Ordner w" AE "hlen", NULL, NULL);
+    r = FselInput(fpath, fname, "*.*", (char *)L(APPNAME ": Ordner w" AE "hlen", APPNAME ": choose folder"),
+                  NULL, NULL);
     post_full_redraw();                            /* area under the file selector */
     if (!r) return;
     len = (int)strlen(fpath);
@@ -1750,7 +1772,8 @@ static void __CDECL lw_draw(WINDOW *win, short buff[8])
     if (!l->n) {
         vst_color(vh, 1);
         v_gtext(vh, (short)(x + cw), (short)(y + ch / 2),
-                scanning ? "(Scan l" AE "uft)" : root ? "(leer)" : "(kein Ordner)");
+                scanning ? L("(Scan l" AE "uft)", "(scanning)") : root ? L("(leer)", "(empty)")
+                                                                     : L("(kein Ordner)", "(no folder)"));
     }
     vst_alignment(vh, 0, 0, &d, &d);
     vswr_mode(vh, MD_REPLACE);
@@ -1849,7 +1872,8 @@ static void open_list(int kind)
     w = WindCreate(NAME | CLOSER | MOVER | SIZER | FULLER | UPARROW | DNARROW | VSLIDE,
                    app.x, app.y, app.w, app.h);
     if (!w) return;
-    strcpy(l->name, kind == LW_TOP ? " Gr" OE "\236te Dateien " : " Baumansicht ");
+    strcpy(l->name, kind == LW_TOP ? L(" Gr" OE "\236te Dateien ", " Largest files ")
+                                   : L(" Baumansicht ", " Tree view "));
     WindSetStr(w, WF_NAME, l->name);
     EvntAttach(w, WM_REDRAW,  lw_draw);
     EvntAttach(w, WM_XBUTTON, lw_click);
@@ -1888,7 +1912,7 @@ static void free_add(void)
     if (Dfree(&di, c - 'A' + 1) != 0) return;
     fr = (u64)(unsigned long)di.b_free * (unsigned long)di.b_secsiz * (unsigned long)di.b_clsiz;
     if (!fr) return;
-    free_node = new_node(root, "<Freier Speicher>", 0, fr);
+    free_node = new_node(root, L("<Freier Speicher>", "<Free space>"), 0, fr);
     if (!free_node) return;
     free_node->flags = NF_FREE;
     free_node->hue = 0;
@@ -1913,9 +1937,11 @@ static void toggle_age(void)
     today_days = (u32)dos_days((u32)(Tgetdate() & 0xFFFF));
     MenuIcheck(mainwin, M_AGE, age_mode);
     snprintf(status_msg, sizeof status_msg, "%s", age_mode
-             ? "Farbe nach Alter: Rot bis 1 Woche, Orange 1 Monat, Gelb 6 Mon., Gelbgr" UE "n 1 Jahr, "
-               "Gr" UE "n 2 J., Cyan 5 J., Blau " AE "lter, Grau ohne Datum"
-             : "Farbe nach Dateityp");
+             ? L("Farbe nach Alter: Rot bis 1 Woche, Orange 1 Monat, Gelb 6 Mon., Gelbgr" UE "n 1 Jahr, "
+                 "Gr" UE "n 2 J., Cyan 5 J., Blau " AE "lter, Grau ohne Datum",
+                 "Colour by age: red up to 1 week, orange 1 month, yellow 6 months, yellow-green "
+                 "1 year, green 2 years, cyan 5 years, blue older, grey no date")
+             : L("Farbe nach Dateityp", "Colour by file type"));
     redraw_all();
     update_info();
 }
@@ -1935,7 +1961,7 @@ static void filter_menu(short x, short y)
     static char *list[NCAT + 1];
     int i, r;
     for (i = 0; i <= NCAT; i++) {
-        sprintf(items[i], "  %s  ", i ? cat_name[i - 1] : "Alle anzeigen");
+        sprintf(items[i], "  %s  ", i ? cat_name[i - 1] : L("Alle anzeigen", "Show all"));
         list[i] = items[i];
     }
     r = MenuPopUp(list, x, y, NCAT + 1, -1, filter_cat + 2, P_LIST | P_WNDW | P_CHCK);
@@ -1945,10 +1971,11 @@ static void filter_menu(short x, short y)
         u32 n = 0; u64 sz = 0; char b[40];
         filter_count(view_root, &n, &sz);
         fmt_size(sz, b);
-        snprintf(status_msg, sizeof status_msg, "Filter %s: %lu Dateien, %s  (F: " AE "ndern)",
+        snprintf(status_msg, sizeof status_msg, L("Filter %s: %lu Dateien, %s  (F: " AE "ndern)",
+                                                  "Filter %s: %lu files, %s  (F: change)"),
                  cat_name[filter_cat], n, b);
     } else
-        snprintf(status_msg, sizeof status_msg, "Filter aus");
+        snprintf(status_msg, sizeof status_msg, "%s", L("Filter aus", "Filter off"));
     redraw_all();
     update_info();
 }
@@ -2008,7 +2035,8 @@ static void __CDECL col_button(WINDOW *win, int index, int mode, void *data)
     redraw_all();
     if (index == C_SAVE) {
         snprintf(status_msg, sizeof status_msg, "%s", save_settings()
-                 ? "Farben gesichert" : "Konnte DXMAP.INF nicht schreiben");
+                 ? L("Farben gesichert", "Colours saved")
+                 : L("Konnte DXMAP.INF nicht schreiben", "Could not write DXMAP.INF"));
         update_info();
         return;
     }
@@ -2022,8 +2050,9 @@ static void __CDECL colwin_destroy(WINDOW *win, short buff[8])
 
 static void colors_window(void)
 {
-    static char title[] = "Farbe je Dateityp:";
-    static char b_std[] = "Standard", b_save[] = "Sichern", b_cancel[] = "Abbruch", b_ok[] = "OK";
+    const char *title = L("Farbe je Dateityp:", "Colour per file type:");
+    const char *b_std = L("Standard", "Default"), *b_save = L("Sichern", "Save");
+    const char *b_cancel = L("Abbruch", "Cancel"), *b_ok = "OK";
     int i, rh = ch + 6, bh = ch + 4, W = 46 * cw, yb, H;
     OBJECT *o = coltree;
 
@@ -2035,7 +2064,7 @@ static void colors_window(void)
     o[0].ob_next = -1; o[0].ob_head = C_TITLE; o[0].ob_tail = C_OK;
     o[0].ob_type = G_BOX; o[0].ob_spec.index = 0x00001100L; o[0].ob_width = W; o[0].ob_height = H;
     o[C_TITLE].ob_next = C_ROW0; o[C_TITLE].ob_head = o[C_TITLE].ob_tail = -1;
-    o[C_TITLE].ob_type = G_STRING; o[C_TITLE].ob_spec.free_string = title;
+    o[C_TITLE].ob_type = G_STRING; o[C_TITLE].ob_spec.free_string = (char *)title;
     o[C_TITLE].ob_x = 2 * cw; o[C_TITLE].ob_y = ch / 2; o[C_TITLE].ob_width = 18 * cw; o[C_TITLE].ob_height = ch;
     for (i = 0; i < NNAMED; i++) {
         OBJECT *l = &o[C_ROW0 + 3 * i], *sw = l + 1, *pp = l + 2;
@@ -2054,7 +2083,7 @@ static void colors_window(void)
     {
         static char *bt[4];
         int k;
-        bt[0] = b_std; bt[1] = b_save; bt[2] = b_cancel; bt[3] = b_ok;
+        bt[0] = (char *)b_std; bt[1] = (char *)b_save; bt[2] = (char *)b_cancel; bt[3] = (char *)b_ok;
         for (k = 0; k < 4; k++) {
             OBJECT *b = &o[C_STD + k];
             b->ob_next = k == 3 ? 0 : C_STD + k + 1; b->ob_head = b->ob_tail = -1;
@@ -2065,7 +2094,8 @@ static void colors_window(void)
         }
     }
     col_to_tree();
-    colwin = FormCreate(coltree, WAT_FORM, NULL, " " APPNAME ": Farben ", NULL, TRUE, FALSE);
+    colwin = FormCreate(coltree, WAT_FORM, NULL, (char *)L(" " APPNAME ": Farben ", " " APPNAME ": Colours "),
+                        NULL, TRUE, FALSE);
     if (!colwin) return;
     EvntAdd(colwin, WM_DESTROY, colwin_destroy, EV_TOP);
     for (i = 0; i < NNAMED; i++)
@@ -2167,7 +2197,8 @@ static void search_goto(long i)
         if (m->parent) set_view(m->parent, 1);
         select_node(m);
     }
-    snprintf(status_msg, sizeof status_msg, "Suche \"%s\": Treffer %ld von %ld  (N: n" AE "chster)",
+    snprintf(status_msg, sizeof status_msg, L("Suche \"%s\": Treffer %ld von %ld  (N: n" AE "chster)",
+                                              "Search \"%s\": hit %ld of %ld  (N: next)"),
              search_str, match_idx + 1, nmatch);
     update_info();
 }
@@ -2182,8 +2213,9 @@ static void search_run(const char *pat)
     redraw_all();
     if (nmatch) search_goto(0);
     else {
-        snprintf(status_msg, sizeof status_msg, search_str[0] ? "Suche \"%s\": nichts gefunden"
-                                                              : "Suche aufgehoben", search_str);
+        snprintf(status_msg, sizeof status_msg,
+                 search_str[0] ? L("Suche \"%s\": nichts gefunden", "Search \"%s\": nothing found")
+                               : L("Suche aufgehoben", "Search cleared"), search_str);
         update_info();
     }
 }
@@ -2214,8 +2246,8 @@ static void __CDECL findwin_destroy(WINDOW *win, short buff[8])
 
 static void search_window(void)
 {
-    static char label[] = "Dateiname enth" AE "lt:";
-    static char b1[] = "Suchen", b2[] = "Aufheben", b3[] = "Abbruch";
+    char *label = (char *)L("Dateiname enth" AE "lt:", "File name contains:");
+    char *b1 = (char *)L("Suchen", "Find"), *b2 = (char *)L("Aufheben", "Clear"), *b3 = (char *)L("Abbruch", "Cancel");
     OBJECT *o = findtree;
     int bh = ch + 4, W = 36 * cw, H = 5 * ch + bh, i;
 
@@ -2252,7 +2284,8 @@ static void search_window(void)
             b->ob_x = (2 + k * 11) * cw; b->ob_y = 4 * ch - ch / 2; b->ob_width = 10 * cw; b->ob_height = bh;
         }
     }
-    findwin = FormCreate(findtree, WAT_FORM, NULL, " " APPNAME ": Suchen ", NULL, TRUE, FALSE);
+    findwin = FormCreate(findtree, WAT_FORM, NULL, (char *)L(" " APPNAME ": Suchen ", " " APPNAME ": Find "),
+                         NULL, TRUE, FALSE);
     if (!findwin) return;
     EvntAdd(findwin, WM_DESTROY, findwin_destroy, EV_TOP);
     ObjcAttachFormFunc(findwin, F_FIND,   find_button, NULL);
@@ -2295,7 +2328,8 @@ static void export_list(void)
     if (!view_root || scanning) return;
     if (!epath[0]) sprintf(epath, "%c:\\", 'A' + (int)Dgetdrv());
     if (!ename[0]) strcpy(ename, "DXMAP.TXT");
-    r = FselInput(epath, ename, "*.TXT", APPNAME ": Liste exportieren", NULL, NULL);
+    r = FselInput(epath, ename, "*.TXT", (char *)L(APPNAME ": Liste exportieren", APPNAME ": export list"),
+                  NULL, NULL);
     post_full_redraw();
     if (!r || !ename[0]) return;
     len = (int)strlen(epath);
@@ -2304,16 +2338,18 @@ static void export_list(void)
     if (len && full[len - 1] != '\\') strcat(full, "\\");
     strcat(full, ename);
     if (file_exists(full) &&
-        FormAlert(2, "[2][Die Datei existiert.|" "\232" "berschreiben?][Ja|Nein]") != 1) return;
+        FormAlert(2, (char *)L("[2][Die Datei existiert.|" "\232" "berschreiben?][Ja|Nein]",
+                               "[2][The file exists.|Overwrite it?][Yes|No]")) != 1) return;
     f = fopen(full, "w");
-    if (!f) { err_alert("Export fehlgeschlagen", ename, -36L); return; }
+    if (!f) { err_alert(L("Export fehlgeschlagen", "Export failed"), ename, -36L); return; }
     mouse_busy(1);
-    fprintf(f, "Bytes;Art;Pfad\n");
+    fprintf(f, "%s", L("Bytes;Art;Pfad\n", "Bytes;Type;Path\n"));
     cnt = export_node(f, view_root);
     r = fclose(f);
     mouse_busy(0);
-    if (r != 0) { err_alert("Export fehlgeschlagen", ename, -1L); return; }
-    snprintf(status_msg, sizeof status_msg, "Exportiert: %ld Eintr" AE "ge nach %s", cnt, full);
+    if (r != 0) { err_alert(L("Export fehlgeschlagen", "Export failed"), ename, -1L); return; }
+    snprintf(status_msg, sizeof status_msg, L("Exportiert: %ld Eintr" AE "ge nach %s",
+                                              "Exported: %ld entries to %s"), cnt, full);
     update_info();
 }
 
@@ -2343,8 +2379,8 @@ static void set_min_px(int step)               /* step -1 / +1 through min_steps
     if (i >= NMIN) i = NMIN - 1;
     if (min_steps[i] == min_px) return;
     min_px = min_steps[i];
-    snprintf(status_msg, sizeof status_msg, "Mindestgr" OE "\236e: %d Pixel%s", min_px,
-             min_px == 1 ? " (alles einzeln)" : "");
+    snprintf(status_msg, sizeof status_msg, L("Mindestgr" OE "\236e: %d Pixel%s", "Minimum size: %d pixels%s"),
+             min_px, min_px == 1 ? L(" (alles einzeln)", " (everything single)") : "");
     relayout_redraw();
     update_info();
 }
@@ -2358,12 +2394,16 @@ static void set_min_px(int step)               /* step -1 / +1 through min_steps
  * Abbruch (or the closer) throws them away.
  * ------------------------------------------------------------------------------- */
 enum { S_ROOT, S_T1, S_CB_DIRS, S_L_DIRS, S_CB_CUSH, S_L_CUSH, S_L_MIN, S_POP_MIN,
-       S_T2, S_CB_HID, S_L_HID, S_NOTE, S_L_EXCL, S_EXCL, S_SAVE, S_CANCEL, S_OK, S_NOBJ };
+       S_L_LANG, S_POP_LANG, S_T2, S_CB_HID, S_L_HID, S_NOTE, S_L_EXCL, S_EXCL, S_SAVE, S_CANCEL, S_OK, S_NOBJ };
 
 static OBJECT  settree[S_NOBJ];
 static WINDOW *setwin;
-static int     t_dirs, t_cush, t_hid, t_min;
-static char    pop_txt[32];
+static int     t_dirs, t_cush, t_hid, t_min, t_lang;
+static char    pop_txt[32], lang_txt[32];
+static const char *lang_name(int k)
+{
+    return k == 1 ? "Deutsch" : k == 2 ? "English" : L("Automatisch", "Automatic");
+}
 static TEDINFO excl_ted;                              /* editable exclusion list */
 static char    t_excl[37], excl_tmpl[37], excl_valid[37];
 static char    inf_path[PATHLEN];
@@ -2385,24 +2425,25 @@ static void sobj(int i, int next, int head, int tail, int type, int flags, int s
 
 static void set_pop_txt(int px)
 {
-    sprintf(pop_txt, " %d Pixel \002", px);              /* \002 = arrow down (Atari font) */
+    sprintf(pop_txt, L(" %d Pixel \002", " %d pixels \002"), px);              /* \002 = arrow down (Atari font) */
 }
 
 static void build_settings(void)
 {
-    static char t1[] = "Darstellung", t2[] = "Scan";
-    static char l_dirs[] = "Ordnerr" AE "nder anzeigen";
-    static char l_cush[] = "Kissen-Schattierung (Farbmodus)";
-    static char l_min[]  = "Mindestgr" OE "\236e:";
-    static char l_hid[]  = "Versteckte Dateien mitz" AE "hlen";
-    static char note[]   = "(gilt beim n" AE "chsten Scan)";
-    static char l_excl[] = "Nicht scannen (Ordner/Pfade, ; trennt):";
-    static char b_save[] = "Sichern", b_cancel[] = "Abbruch", b_ok[] = "OK";
+    const char *t1 = L("Darstellung", "Display"), *t2 = "Scan";
+    const char *l_dirs = L("Ordnerr" AE "nder anzeigen", "Show folder borders");
+    const char *l_cush = L("Kissen-Schattierung (Farbmodus)", "Cushion shading (colour mode)");
+    const char *l_min  = L("Mindestgr" OE "\236e:", "Minimum size:");
+    const char *l_lang = L("Sprache (nach Neustart):", "Language (after restart):");
+    const char *l_hid  = L("Versteckte Dateien mitz" AE "hlen", "Count hidden files");
+    const char *note   = L("(gilt beim n" AE "chsten Scan)", "(applies to the next scan)");
+    const char *l_excl = L("Nicht scannen (Ordner/Pfade, ; trennt):", "Do not scan (folders/paths, ; separated):");
+    const char *b_save = L("Sichern", "Save"), *b_cancel = L("Abbruch", "Cancel"), *b_ok = "OK";
     int Y = ch / 2;                                       /* half a text line */
     int cb = ch;                                          /* checkbox: square */
     int lx = 4 * cw + cb;                                 /* label x */
     int bh = ch + 4;
-    int W = 42 * cw, H = 33 * Y + bh, i;
+    int W = 44 * cw, H = 36 * Y + bh, i;
     int cflag = cushion_ok ? 0 : OS_DISABLED;
 
     sobj(S_ROOT,   -1, S_T1, S_OK, G_BOX, OF_NONE, OS_NORMAL, 0x00001100L, NULL, 0, 0, W, H);
@@ -2411,13 +2452,15 @@ static void build_settings(void)
     sobj(S_L_DIRS,  S_CB_CUSH, -1, -1, G_STRING, OF_TOUCHEXIT, OS_NORMAL, 0, l_dirs, lx, 5 * Y, 30 * cw, ch);
     sobj(S_CB_CUSH, S_L_CUSH,  -1, -1, G_BOXCHAR, OF_TOUCHEXIT, cflag, CB_SPEC(0), NULL, 3 * cw, 8 * Y, cb, cb);
     sobj(S_L_CUSH,  S_L_MIN,   -1, -1, G_STRING, OF_TOUCHEXIT, cflag, 0, l_cush, lx, 8 * Y, 31 * cw, ch);
-    sobj(S_L_MIN,   S_POP_MIN, -1, -1, G_STRING, OF_NONE, OS_NORMAL, 0, l_min, 3 * cw, 11 * Y + 2, 14 * cw, ch);
-    sobj(S_POP_MIN, S_T2,      -1, -1, G_BUTTON, OF_TOUCHEXIT, OS_SHADOWED, 0, pop_txt, 18 * cw, 11 * Y, 13 * cw, ch + 4);
-    sobj(S_T2,      S_CB_HID,  -1, -1, G_STRING, OF_NONE, OS_NORMAL, 0, t2, 2 * cw, 15 * Y, 4 * cw, ch);
-    sobj(S_CB_HID,  S_L_HID,   -1, -1, G_BOXCHAR, OF_TOUCHEXIT, OS_NORMAL, CB_SPEC(0), NULL, 3 * cw, 18 * Y, cb, cb);
-    sobj(S_L_HID,   S_NOTE,    -1, -1, G_STRING, OF_TOUCHEXIT, OS_NORMAL, 0, l_hid, lx, 18 * Y, 28 * cw, ch);
-    sobj(S_NOTE,    S_L_EXCL,  -1, -1, G_STRING, OF_NONE, OS_NORMAL, 0, note, lx, 20 * Y, 26 * cw, ch);
-    sobj(S_L_EXCL,  S_EXCL,    -1, -1, G_STRING, OF_NONE, OS_NORMAL, 0, l_excl, 3 * cw, 23 * Y, 39 * cw, ch);
+    sobj(S_L_MIN,   S_POP_MIN, -1, -1, G_STRING, OF_NONE, OS_NORMAL, 0, l_min, 3 * cw, 11 * Y + 2, 26 * cw, ch);
+    sobj(S_POP_MIN, S_L_LANG,  -1, -1, G_BUTTON, OF_TOUCHEXIT, OS_SHADOWED, 0, pop_txt, 29 * cw, 11 * Y, 14 * cw, ch + 4);
+    sobj(S_L_LANG,  S_POP_LANG, -1, -1, G_STRING, OF_NONE, OS_NORMAL, 0, l_lang, 3 * cw, 14 * Y + 2, 26 * cw, ch);
+    sobj(S_POP_LANG, S_T2,     -1, -1, G_BUTTON, OF_TOUCHEXIT, OS_SHADOWED, 0, lang_txt, 29 * cw, 14 * Y, 14 * cw, ch + 4);
+    sobj(S_T2,      S_CB_HID,  -1, -1, G_STRING, OF_NONE, OS_NORMAL, 0, t2, 2 * cw, 18 * Y, 4 * cw, ch);
+    sobj(S_CB_HID,  S_L_HID,   -1, -1, G_BOXCHAR, OF_TOUCHEXIT, OS_NORMAL, CB_SPEC(0), NULL, 3 * cw, 21 * Y, cb, cb);
+    sobj(S_L_HID,   S_NOTE,    -1, -1, G_STRING, OF_TOUCHEXIT, OS_NORMAL, 0, l_hid, lx, 21 * Y, 30 * cw, ch);
+    sobj(S_NOTE,    S_L_EXCL,  -1, -1, G_STRING, OF_NONE, OS_NORMAL, 0, note, lx, 23 * Y, 30 * cw, ch);
+    sobj(S_L_EXCL,  S_EXCL,    -1, -1, G_STRING, OF_NONE, OS_NORMAL, 0, l_excl, 3 * cw, 26 * Y, 41 * cw, ch);
     for (i = 0; i < 36; i++) { excl_tmpl[i] = '_'; excl_valid[i] = 'X'; }
     excl_tmpl[36] = excl_valid[36] = 0;
     excl_ted.te_ptext = t_excl; excl_ted.te_ptmplt = excl_tmpl; excl_ted.te_pvalid = excl_valid;
@@ -2425,11 +2468,11 @@ static void build_settings(void)
     excl_ted.te_thickness = -1; excl_ted.te_txtlen = 37; excl_ted.te_tmplen = 37;
     settree[S_EXCL].ob_spec.tedinfo = &excl_ted;
     sobj(S_EXCL,    S_SAVE,    -1, -1, G_FTEXT, OF_EDITABLE, OS_NORMAL, (long)&excl_ted, NULL,
-         3 * cw, 25 * Y + 2, 36 * cw, ch);
-    sobj(S_SAVE,    S_CANCEL,  -1, -1, G_BUTTON, OF_SELECTABLE | OF_EXIT, OS_NORMAL, 0, b_save, 2 * cw, 29 * Y, 10 * cw, bh);
-    sobj(S_CANCEL,  S_OK,      -1, -1, G_BUTTON, OF_SELECTABLE | OF_EXIT, OS_NORMAL, 0, b_cancel, 16 * cw, 29 * Y, 10 * cw, bh);
+         3 * cw, 28 * Y + 2, 36 * cw, ch);
+    sobj(S_SAVE,    S_CANCEL,  -1, -1, G_BUTTON, OF_SELECTABLE | OF_EXIT, OS_NORMAL, 0, b_save, 2 * cw, 32 * Y, 10 * cw, bh);
+    sobj(S_CANCEL,  S_OK,      -1, -1, G_BUTTON, OF_SELECTABLE | OF_EXIT, OS_NORMAL, 0, b_cancel, 17 * cw, 32 * Y, 10 * cw, bh);
     sobj(S_OK,      S_ROOT,    -1, -1, G_BUTTON, OF_SELECTABLE | OF_EXIT | OF_DEFAULT | OF_LASTOB,
-         OS_NORMAL, 0, b_ok, 30 * cw, 29 * Y, 10 * cw, bh);
+         OS_NORMAL, 0, b_ok, 32 * cw, 32 * Y, 10 * cw, bh);
 }
 
 static void settings_to_tree(void)
@@ -2438,6 +2481,7 @@ static void settings_to_tree(void)
     settree[S_CB_CUSH].ob_spec.index = CB_SPEC(t_cush);
     settree[S_CB_HID].ob_spec.index  = CB_SPEC(t_hid);
     set_pop_txt(t_min);
+    sprintf(lang_txt, " %s \002", lang_name(t_lang));
     strncpy(t_excl, excl_str, 36); t_excl[36] = 0;
 }
 
@@ -2449,6 +2493,7 @@ static void apply_settings(void)
     show_dirs   = t_dirs;
     min_px      = t_min;
     show_hidden = t_hid;
+    lang_cfg    = t_lang;
     scan_mask   = show_hidden ? 0x17 : 0x10;
     {
         int n = (int)strlen(t_excl);
@@ -2497,6 +2542,7 @@ static void load_settings(void)
                 for (i = 0; i < NMIN; i++) if (min_steps[i] == v) min_px = v;
             }
             else if (!strcmp(key, "agecolor")) age_mode = v != 0;
+            else if (!strcmp(key, "lang"))     lang_cfg = (v >= 0 && v <= 2) ? v : 0;
             else if (!strcmp(key, "free"))     show_free = v != 0;
             else if (!strncmp(key, "color", 5)) {
                 int k = atoi(key + 5);
@@ -2542,7 +2588,7 @@ static int save_settings(void)
     int i;
     fprintf(f, "; " APPNAME " settings\ndirs=%d\ncushions=%d\nhidden=%d\nminpx=%d\n",
             show_dirs, cushions_on, show_hidden, min_px);
-    fprintf(f, "agecolor=%d\nfree=%d\nexclude=%s\n", age_mode, show_free, excl_str);
+    fprintf(f, "agecolor=%d\nfree=%d\nlang=%d\nexclude=%s\n", age_mode, show_free, lang_cfg, excl_str);
     if (win_pos[2] > 0)
         fprintf(f, "win=%d,%d,%d,%d\n", win_pos[0], win_pos[1], win_pos[2], win_pos[3]);
     for (i = 0; i < NNAMED; i++) fprintf(f, "color%d=%d\n", i, cat_color[i]);
@@ -2578,7 +2624,8 @@ static void __CDECL set_popup(WINDOW *win, int index, int mode, void *data)
     int i, cur = 0, r;
 
     for (i = 0; i < NMIN; i++) {
-        sprintf(items[i], "  %2d Pixel%s  ", min_steps[i], min_steps[i] == 1 ? " (alles einzeln)" : "");
+        sprintf(items[i], L("  %2d Pixel%s  ", "  %2d pixels%s  "), min_steps[i],
+                min_steps[i] == 1 ? L(" (alles einzeln)", " (everything single)") : "");
         list[i] = items[i];
         if (min_steps[i] == t_min) cur = i;
     }
@@ -2596,6 +2643,23 @@ static void __CDECL set_popup(WINDOW *win, int index, int mode, void *data)
     }
 }
 
+static void __CDECL set_lang_popup(WINDOW *win, int index, int mode, void *data)
+{
+    static char items[3][24];
+    static char *list[3];
+    short x, y, wx, wy, ww, wh;
+    int i, r;
+    for (i = 0; i < 3; i++) { sprintf(items[i], "  %s  ", lang_name(i)); list[i] = items[i]; }
+    objc_offset(settree, index, &x, &y);
+    r = MenuPopUp(list, x, y, 3, -1, t_lang + 1, P_LIST | P_WNDW | P_CHCK);
+    if (r >= 1 && r <= 3) {
+        t_lang = r - 1;
+        sprintf(lang_txt, " %s \002", lang_name(t_lang));
+    }
+    wind_get(win->handle, WF_CURRXYWH, &wx, &wy, &ww, &wh);
+    ApplWrite(_AESapid, WM_REDRAW, win->handle, wx, wy, ww, wh);
+}
+
 static void __CDECL set_button(WINDOW *win, int index, int mode, void *data)
 {
     ObjcChange(OC_FORM, win, index, OS_NORMAL, TRUE);
@@ -2603,9 +2667,9 @@ static void __CDECL set_button(WINDOW *win, int index, int mode, void *data)
     apply_settings();
     if (index == S_SAVE) {
         if (save_settings())
-            snprintf(status_msg, sizeof status_msg, "Einstellungen gesichert");
+            snprintf(status_msg, sizeof status_msg, "%s", L("Einstellungen gesichert", "Settings saved"));
         else
-            snprintf(status_msg, sizeof status_msg, "Konnte %s nicht schreiben", inf_path);
+            snprintf(status_msg, sizeof status_msg, L("Konnte %s nicht schreiben", "Could not write %s"), inf_path);
         update_info();
         return;                                           /* Sichern keeps the window open */
     }
@@ -2623,10 +2687,11 @@ static void settings(void)
         WindSet(setwin, WF_TOP, 0, 0, 0, 0);
         return;
     }
-    t_dirs = show_dirs; t_cush = cushions_on; t_hid = show_hidden; t_min = min_px;
+    t_dirs = show_dirs; t_cush = cushions_on; t_hid = show_hidden; t_min = min_px; t_lang = lang_cfg;
     build_settings();
     settings_to_tree();
-    setwin = FormCreate(settree, WAT_FORM, NULL, APPNAME ": Einstellungen", NULL, TRUE, FALSE);
+    setwin = FormCreate(settree, WAT_FORM, NULL, (char *)L(APPNAME ": Einstellungen", APPNAME ": Settings"),
+                        NULL, TRUE, FALSE);
     if (!setwin) return;
     EvntAdd(setwin, WM_DESTROY, setwin_destroy, EV_TOP);
     ObjcAttachFormFunc(setwin, S_CB_DIRS, set_toggle, &t_dirs);
@@ -2636,6 +2701,7 @@ static void settings(void)
     ObjcAttachFormFunc(setwin, S_CB_HID,  set_toggle, &t_hid);
     ObjcAttachFormFunc(setwin, S_L_HID,   set_toggle, &t_hid);
     ObjcAttachFormFunc(setwin, S_POP_MIN, set_popup, NULL);
+    ObjcAttachFormFunc(setwin, S_POP_LANG, set_lang_popup, NULL);
     ObjcAttachFormFunc(setwin, S_SAVE,    set_button, NULL);
     ObjcAttachFormFunc(setwin, S_CANCEL,  set_button, NULL);
     ObjcAttachFormFunc(setwin, S_OK,      set_button, NULL);
@@ -2679,7 +2745,7 @@ static void err_alert(const char *what, const char *name, long code)
 {
     char n[48], b[300];
     safe_text(n, name, 36);
-    sprintf(b, "[3][%s|%s|Fehler %ld][ OK ]", what, n, code);
+    sprintf(b, L("[3][%s|%s|Fehler %ld][ OK ]", "[3][%s|%s|Error %ld][ OK ]"), what, n, code);
     FormAlert(1, b);
 }
 
@@ -2733,7 +2799,8 @@ static long copy_file(const char *src, const char *dst)
         if (esc_pressed()) { r = COPY_ABORT; break; }
         if ((clock_t)(clock() - last) >= 50 && total > 0) {
             last = clock();
-            snprintf(status_msg, sizeof status_msg, "Kopiere %s: %ld %%  (Esc = Abbruch)", name,
+            snprintf(status_msg, sizeof status_msg, L("Kopiere %s: %ld %%  (Esc = Abbruch)",
+                                                      "Copying %s: %ld %%  (Esc = cancel)"), name,
                      (long)((double)done * 100.0 / (double)total));
             update_info();
         }
@@ -3012,7 +3079,7 @@ static int pick_folder(const char *verb, short mx, short my, char *out, int max)
             long map = Drvmap();
             if (lastdest[0]) {
                 safe_text(t, lastdest, 34);
-                items[n] = make_item(" Zuletzt: %s ", t); names[n] = NULL; kind[n++] = K_RECENT;
+                items[n] = make_item(L(" Zuletzt: %s ", " Recent: %s "), t); names[n] = NULL; kind[n++] = K_RECENT;
             }
             for (i = 0; i < 26 && n < cap - 2; i++)
                 if (map & (1L << i)) {
@@ -3021,14 +3088,14 @@ static int pick_folder(const char *verb, short mx, short my, char *out, int max)
                     snprintf(label, sizeof label, " %c:  >", 'A' + i);
                     items[n] = strdup(label); names[n] = strdup(dl); kind[n++] = K_DRIVE;
                 }
-            items[n] = strdup(" Dateiauswahl... "); names[n] = NULL; kind[n++] = K_FSEL;
+            items[n] = strdup(L(" Dateiauswahl... ", " File selector... ")); names[n] = NULL; kind[n++] = K_FSEL;
         } else {                                                 /* folder level */
             if (!have_sub) { nsub = list_subdirs(cur, &sub); have_sub = 1; }
 
             safe_text(t, cur, 30);
-            snprintf(label, sizeof label, " %s hierher: %s ", verb, t);
+            snprintf(label, sizeof label, L(" %s hierher: %s ", " %s here: %s "), verb, t);
             items[n] = strdup(label); names[n] = NULL; kind[n++] = K_HERE;
-            items[n] = strdup(" .. Zur" UE "ck "); names[n] = NULL; kind[n++] = K_UP;
+            items[n] = strdup(L(" .. Zur" UE "ck ", " .. Back ")); names[n] = NULL; kind[n++] = K_UP;
 
             /* everything fits on one page, otherwise leave room for the two paging entries */
             perpage = (nsub <= rows - 2) ? nsub : rows - 4;
@@ -3039,7 +3106,8 @@ static int pick_folder(const char *verb, short mx, short my, char *out, int max)
             if (last > nsub) last = nsub;
 
             if (first > 0) {
-                snprintf(label, sizeof label, " < Vorherige %d-%d ", first - perpage + 1, first);
+                snprintf(label, sizeof label, L(" < Vorherige %d-%d ", " < Previous %d-%d "),
+                         first - perpage + 1, first);
                 items[n] = strdup(label); names[n] = NULL; kind[n++] = K_PREV;
             }
             for (i = first; i < last; i++) {
@@ -3050,7 +3118,8 @@ static int pick_folder(const char *verb, short mx, short my, char *out, int max)
             if (last < nsub) {
                 int to = last + perpage;
                 if (to > nsub) to = nsub;
-                snprintf(label, sizeof label, " > Weitere %d-%d von %d ", last + 1, to, nsub);
+                snprintf(label, sizeof label, L(" > Weitere %d-%d von %d ", " > More %d-%d of %d "),
+                         last + 1, to, nsub);
                 items[n] = strdup(label); names[n] = NULL; kind[n++] = K_MORE;
             }
         }
@@ -3137,7 +3206,7 @@ static int choose_dest(const Node *n, const char *verb, char *dst, int max)
     r = pick_folder(verb, popup_x, popup_y, folder, sizeof folder);
     if (r == 0) return 0;
     if (r == 2) {
-        snprintf(ttl, sizeof ttl, "%s nach", verb);
+        snprintf(ttl, sizeof ttl, L("%s nach", "%s to"), verb);
         return choose_dest_fsel(n, ttl, dst, max);
     }
     strncpy(lastdest, folder, sizeof lastdest - 1); lastdest[sizeof lastdest - 1] = 0;
@@ -3165,17 +3234,19 @@ static int same_file(const char *a, const char *b)
 
 static void path_too_long(const Node *n)
 {
-    err_alert("Pfad zu lang", n->name, -64L);           /* -64 = ERANGE */
+    err_alert(L("Pfad zu lang", "Path too long"), n->name, -64L);           /* -64 = ERANGE */
 }
 
 static int dest_ok(const char *src, const char *dst)
 {
     if (same_file(src, dst)) {
-        FormAlert(1, "[1][Quelle und Ziel sind|identisch.][ OK ]");
+        FormAlert(1, (char *)L("[1][Quelle und Ziel sind|identisch.][ OK ]",
+                               "[1][Source and destination|are the same.][ OK ]"));
         return 0;
     }
     if (file_exists(dst)) {
-        if (FormAlert(2, "[2][Die Zieldatei existiert.|\232berschreiben?][Ja|Nein]") != 1)
+        if (FormAlert(2, (char *)L("[2][Die Zieldatei existiert.|\232berschreiben?][Ja|Nein]",
+                                   "[2][The destination exists.|Overwrite it?][Yes|No]")) != 1)
             return 0;
         return 2;
     }
@@ -3191,22 +3262,22 @@ static void op_copy(Node *n)
     u32 mt = n->mtime;
 
     if (!build_path(n, src, sizeof src)) { path_too_long(n); return; }
-    if (!choose_dest(n, "Kopieren", dst, sizeof dst)) return;
+    if (!choose_dest(n, L("Kopieren", "Copy"), dst, sizeof dst)) return;
     if (!(ok = dest_ok(src, dst))) return;
 
     graf_mouse(BUSYBEE, 0L);
     r = copy_file(src, dst);
     graf_mouse(ARROW, 0L);
     if (r == COPY_ABORT) {
-        snprintf(status_msg, sizeof status_msg, "Kopieren abgebrochen: %s", n->name);
+        snprintf(status_msg, sizeof status_msg, L("Kopieren abgebrochen: %s", "Copy cancelled: %s"), n->name);
         update_info();
         return;
     }
-    if (r < 0) { status_msg[0] = 0; err_alert("Kopieren fehlgeschlagen", n->name, r); return; }
+    if (r < 0) { status_msg[0] = 0; err_alert(L("Kopieren fehlgeschlagen", "Copy failed"), n->name, r); return; }
 
     strncpy(nm, n->name, sizeof nm - 1); nm[sizeof nm - 1] = 0;
     note_new_file(dst, size, mt);
-    snprintf(status_msg, sizeof status_msg, "Kopiert: %s", nm);
+    snprintf(status_msg, sizeof status_msg, L("Kopiert: %s", "Copied: %s"), nm);
     finish_op();
 }
 
@@ -3219,7 +3290,7 @@ static void op_move(Node *n)
     u32 mt = n->mtime;
 
     if (!build_path(n, src, sizeof src)) { path_too_long(n); return; }
-    if (!choose_dest(n, "Verschieben", dst, sizeof dst)) return;
+    if (!choose_dest(n, L("Verschieben", "Move"), dst, sizeof dst)) return;
     if (!(ok = dest_ok(src, dst))) return;
     strncpy(nm, n->name, sizeof nm - 1); nm[sizeof nm - 1] = 0;
 
@@ -3235,18 +3306,19 @@ static void op_move(Node *n)
     }
     graf_mouse(ARROW, 0L);
     if (r == COPY_ABORT) {
-        snprintf(status_msg, sizeof status_msg, "Verschieben abgebrochen: %s", nm);
+        snprintf(status_msg, sizeof status_msg, L("Verschieben abgebrochen: %s", "Move cancelled: %s"), nm);
         update_info();
         return;
     }
-    if (r < 0) { status_msg[0] = 0; err_alert("Verschieben fehlgeschlagen", nm, r); return; }
+    if (r < 0) { status_msg[0] = 0; err_alert(L("Verschieben fehlgeschlagen", "Move failed"), nm, r); return; }
 
     if (copied != 2) node_remove(n);
     note_new_file(dst, size, mt);
     if (copied == 2)
-        snprintf(status_msg, sizeof status_msg, "Kopiert, Quelle nicht gel" OE "scht: %s", nm);
+        snprintf(status_msg, sizeof status_msg, L("Kopiert, Quelle nicht gel" OE "scht: %s",
+                                                  "Copied, source not deleted: %s"), nm);
     else
-        snprintf(status_msg, sizeof status_msg, "Verschoben: %s", nm);
+        snprintf(status_msg, sizeof status_msg, L("Verschoben: %s", "Moved: %s"), nm);
     finish_op();
 }
 
@@ -3257,16 +3329,17 @@ static void op_delete(Node *n)
 
     safe_text(t, n->name, 36);
     fmt_size(n->size, sz);
-    sprintf(b, "[2][Datei l" OE "schen?|%s|%s][L" OE "schen|Abbruch]", t, sz);
+    sprintf(b, L("[2][Datei l" OE "schen?|%s|%s][L" OE "schen|Abbruch]",
+                 "[2][Delete file?|%s|%s][Delete|Cancel]"), t, sz);
     if (FormAlert(2, b) != 1) return;
 
     if (!build_path(n, src, sizeof src)) { path_too_long(n); return; }
     strncpy(nm, n->name, sizeof nm - 1); nm[sizeof nm - 1] = 0;
     r = Fdelete(src);
-    if (r < 0) { err_alert("L" OE "schen fehlgeschlagen", nm, r); return; }
+    if (r < 0) { err_alert(L("L" OE "schen fehlgeschlagen", "Delete failed"), nm, r); return; }
 
     node_remove(n);
-    snprintf(status_msg, sizeof status_msg, "Gel" OE "scht: %s", nm);
+    snprintf(status_msg, sizeof status_msg, L("Gel" OE "scht: %s", "Deleted: %s"), nm);
     finish_op();
 }
 
@@ -3338,18 +3411,20 @@ static void av_delete(Node *n)
     char t[48], b[200];
     if (!AV_CAN_DEL || !build_path(n, av_mem, PATHLEN)) return;
     safe_text(t, n->name, 36);
-    sprintf(b, "[2][Datei " UE "ber den Desktop|l" OE "schen?|%s][L" OE "schen|Abbruch]", t);
+    sprintf(b, L("[2][Datei " UE "ber den Desktop|l" OE "schen?|%s][L" OE "schen|Abbruch]",
+                 "[2][Delete file via|the desktop?|%s][Delete|Cancel]"), t);
     if (FormAlert(2, b) != 1) return;
     ApplWrite(app.avid, AV_DELFILE, ADR(av_mem), 0, 0, 0);
     mouse_busy(1);
     if (!AvWaitfor(VA_FILEDELETED, msg, 10000L)) msg[3] = 0;
     mouse_busy(0);
     if (msg[3] == 1 && !file_exists(av_mem)) {
-        snprintf(status_msg, sizeof status_msg, "Gel" OE "scht (Desktop): %s", n->name);
+        snprintf(status_msg, sizeof status_msg, L("Gel" OE "scht (Desktop): %s", "Deleted (desktop): %s"), n->name);
         node_remove(n);
         finish_op();
     } else {
-        snprintf(status_msg, sizeof status_msg, "Desktop hat nicht gel" OE "scht: %s", n->name);
+        snprintf(status_msg, sizeof status_msg, L("Desktop hat nicht gel" OE "scht: %s",
+                                                  "Desktop did not delete: %s"), n->name);
         update_info();
     }
 }
@@ -3470,13 +3545,14 @@ static void file_popup(Node *n, short mx, short my)
     int kind[8], n_ = 0, r;
 
     if (n->flags & NF_FREE) return;                 /* not a real file */
-    if (AV_CAN_OPEN)  { items[n_] = "  " OEC "ffnen  ";          kind[n_++] = P_OPEN; }
-    if (AV_CAN_XWIND) { items[n_] = "  Im Desktop zeigen  ";     kind[n_++] = P_SHOW; }
-    items[n_] = "  Kopieren...  ";                               kind[n_++] = P_COPY;
-    items[n_] = "  Verschieben...  ";                            kind[n_++] = P_MOVE;
-    items[n_] = "  L" OE "schen  ";                              kind[n_++] = P_DEL;
-    if (AV_CAN_DEL)   { items[n_] = "  " UE "ber Desktop l" OE "schen  "; kind[n_++] = P_AVDEL; }
-    items[n_] = "  Ordner neu einlesen  ";                       kind[n_++] = P_RESCAN;
+    if (AV_CAN_OPEN)  { items[n_] = (char *)L("  " OEC "ffnen  ", "  Open  ");                kind[n_++] = P_OPEN; }
+    if (AV_CAN_XWIND) { items[n_] = (char *)L("  Im Desktop zeigen  ", "  Show on desktop  "); kind[n_++] = P_SHOW; }
+    items[n_] = (char *)L("  Kopieren...  ", "  Copy...  ");                                  kind[n_++] = P_COPY;
+    items[n_] = (char *)L("  Verschieben...  ", "  Move...  ");                               kind[n_++] = P_MOVE;
+    items[n_] = (char *)L("  L" OE "schen  ", "  Delete  ");                                  kind[n_++] = P_DEL;
+    if (AV_CAN_DEL)   { items[n_] = (char *)L("  " UE "ber Desktop l" OE "schen  ", "  Delete via desktop  ");
+                        kind[n_++] = P_AVDEL; }
+    items[n_] = (char *)L("  Ordner neu einlesen  ", "  Re-read folder  ");                   kind[n_++] = P_RESCAN;
     busy = 1;
     popup_x = mx; popup_y = my;
     select_node(n);
@@ -3497,8 +3573,11 @@ static void file_popup(Node *n, short mx, short my)
 /* right click on a (lumped) folder cell: no file operations, but it can be re-read */
 static void dir_popup(Node *n, short mx, short my)
 {
-    static char *items[3] = { "  Ordner neu einlesen  ", "  Hineinzoomen  ", "  Im Desktop " OEC "ffnen  " };
+    char *items[3];
     int r;
+    items[0] = (char *)L("  Ordner neu einlesen  ", "  Re-read folder  ");
+    items[1] = (char *)L("  Hineinzoomen  ", "  Zoom in  ");
+    items[2] = (char *)L("  Im Desktop " OEC "ffnen  ", "  Open on desktop  ");
     select_node(n);
     r = run_popup_tree(items, AV_CAN_XWIND ? 3 : 2, mx, my);
     if (r == 0) rescan_dir(n);
@@ -3533,14 +3612,18 @@ static void mitem(char *dst, const char *label, const char *key, int width)
 
 static void build_menu(int scrw)
 {
-    static char t0[] = " " APPNAME " ", t1[] = " Datei ", t2[] = " Ansicht ";
+    static char t0[] = " " APPNAME " ";
+    char *t1 = (char *)L(" Datei ", " File "), *t2 = (char *)L(" Ansicht ", " View ");
     static char i_info[]  = "  Info...  ^I  ";
     static char dv[ND][48], sep1[48];
-    static const char *dl[ND][2] = {
+    static const char *dl_de[ND][2] = {
         { OEC "ffnen...", "^O" }, { "Suchen...", "^F" }, { "Liste exportieren...", "^L" },
         { NULL, NULL }, { "Einstellungen...", "^E" }, { NULL, NULL }, { "Beenden", "^Q" } };
+    static const char *dl_en[ND][2] = {
+        { "Open...", "^O" }, { "Find...", "^F" }, { "Export list...", "^L" },
+        { NULL, NULL }, { "Settings...", "^E" }, { NULL, NULL }, { "Quit", "^Q" } };
     static char v[NV][48], sep3[48];
-    static const char *vl[NV][2] = {
+    static const char *vl_de[NV][2] = {
         { "Farbmodus", "^C" }, { "Nach Alter f" AE "rben", "A" },
         { "Freien Speicher zeigen", "" }, { "Filter...", "F" }, { "Farben...", "" },
         { NULL, NULL },
@@ -3550,6 +3633,18 @@ static void build_menu(int scrw)
         { "Zur" UE "ck", "Undo" }, { "Vor", "Shift+Undo" }, { "Ganz nach oben", "Home" },
         { NULL, NULL },
         { "Gr" OE "\236te Dateien", "^G" }, { "Baumansicht", "^B" } };
+    static const char *vl_en[NV][2] = {
+        { "Colour mode", "^C" }, { "Colour by age", "A" },
+        { "Show free space", "" }, { "Filter...", "F" }, { "Colours...", "" },
+        { NULL, NULL },
+        { "Refresh", "^R" },
+        { NULL, NULL },
+        { "Zoom in", "Return" }, { "One level up", "Backspace" },
+        { "Back", "Undo" }, { "Forward", "Shift+Undo" }, { "Top level", "Home" },
+        { NULL, NULL },
+        { "Largest files", "^G" }, { "Tree view", "^B" } };
+    const char *(*dl)[2] = lang_en ? dl_en : dl_de;
+    const char *(*vl)[2] = lang_en ? vl_en : vl_de;
     int barh = ch + 3;
     int l0 = (int)strlen(t0), l1 = (int)strlen(t1), l2 = (int)strlen(t2);
     int w0 = (int)strlen(i_info);
@@ -3698,7 +3793,7 @@ static void text_window(TextWin *t, int n)
 
 static void show_info(void)
 {
-    static const char *txt[] = {
+    static const char *txt_de[] = {
         APPNAME " " APPVERSION " f" UE "r Atari",
         "Treemap der Plattenbelegung",
         "",
@@ -3711,7 +3806,21 @@ static void show_info(void)
         "+ / -: Mindestgr" OE "\236e   T: Messung   D: Details",
         "Esc: Scan abbrechen   Strg+Q: Beenden"
     };
-    int i, n = (int)(sizeof txt / sizeof txt[0]);
+    static const char *txt_en[] = {
+        APPNAME " " APPVERSION " for Atari",
+        "Treemap of disk usage",
+        "",
+        "\275 2026 Bernd Mueller",
+        "Free software under the GNU GPL v3 or",
+        "later, without any warranty.",
+        "",
+        "Click: select      Double click/Return: zoom",
+        "Backspace: zoom out   Right click: file menu",
+        "+ / -: minimum size   T: timing   D: details",
+        "Esc: cancel scan   Ctrl+Q: quit"
+    };
+    const char **txt = lang_en ? txt_en : txt_de;
+    int i, n = (int)(sizeof txt_de / sizeof txt_de[0]);
     for (i = 0; i < n; i++) { strncpy(tw_info.line[i], txt[i], 63); tw_info.line[i][63] = 0; }
     strcpy(tw_info.name, " " APPNAME ": Info ");
     text_window(&tw_info, n);
@@ -3726,26 +3835,28 @@ static void show_scan_details(void)
 
     fmt_ticks(scan_ticks, a1);
     fmt_ticks(rest, a5);
-    sprintf(L[0], "Scan gesamt     %7s s", a1);
-    sprintf(L[1], "Lesemethode     %s", mode);
+    sprintf(L[0], L("Scan gesamt     %7s s", "Scan total      %7s s"), a1);
+    sprintf(L[1], L("Lesemethode     %s", "Read method     %s"), mode);
     if (probed) {
         fmt_ticks(t_step > t_node ? t_step - t_node : 0, a2);
         fmt_ticks(t_node - t_hue, a3);
         fmt_ticks(t_hue, a4);
-        sprintf(L[2], "OS lesen        %7s s", a2);
-        sprintf(L[3], "Knoten/malloc   %7s s", a3);
-        sprintf(L[4], "Endung/Farbe    %7s s", a4);
+        sprintf(L[2], L("OS lesen        %7s s", "OS reading      %7s s"), a2);
+        sprintf(L[3], L("Knoten/malloc   %7s s", "Nodes/malloc    %7s s"), a3);
+        sprintf(L[4], L("Endung/Farbe    %7s s", "Extension/colour%7s s"), a4);
     } else {
         fmt_ticks(t_step, a2);
-        sprintf(L[2], "Ordner lesen    %7s s", a2);
-        sprintf(L[3], "Knoten/malloc         -");
-        sprintf(L[4], "Endung/Farbe          -");
+        sprintf(L[2], L("Ordner lesen    %7s s", "Folder reading  %7s s"), a2);
+        sprintf(L[3], "%s", L("Knoten/malloc         -", "Nodes/malloc          -"));
+        sprintf(L[4], "%s", L("Endung/Farbe          -", "Extension/colour      -"));
     }
-    sprintf(L[5], "GUI/Rest        %7s s", a5);
-    sprintf(L[6], "Dateien/Ordner  %lu / %lu", n_files, n_dirs);
-    sprintf(L[7], "%s", probed ? "(gemessen mit T; die Messung kostet selbst Zeit)"
-                               : "Genauer: T vor dem Scan einschalten.");
-    strcpy(tw_det.name, " " APPNAME ": Scan-Details ");
+    sprintf(L[5], L("GUI/Rest        %7s s", "GUI/rest        %7s s"), a5);
+    sprintf(L[6], L("Dateien/Ordner  %lu / %lu", "Files/folders   %lu / %lu"), n_files, n_dirs);
+    sprintf(L[7], "%s", probed ? L("(gemessen mit T; die Messung kostet selbst Zeit)",
+                                   "(measured with T; measuring costs time itself)")
+                               : L("Genauer: T vor dem Scan einschalten.",
+                                   "More detail: switch on T before the scan."));
+    strcpy(tw_det.name, L(" " APPNAME ": Scan-Details ", " " APPNAME ": Scan details "));
     text_window(&tw_det, 8);
 }
 
@@ -4006,7 +4117,7 @@ int main(int argc, char **argv)
     mainwin = WindCreate(NAME | CLOSER | FULLER | MOVER | SIZER,
                          app.x, app.y, app.w, app.h);
     if (!mainwin) {
-        FormAlert(1, "[3][Kein Fenster frei!][ OK ]");
+        FormAlert(1, (char *)L("[3][Kein Fenster frei!][ OK ]", "[3][No free window!][ OK ]"));
         ApplExit();
         return 1;
     }
@@ -4020,6 +4131,13 @@ int main(int argc, char **argv)
         Dgetpath(d, 0);
         snprintf(inf_path, sizeof inf_path, "%c:%s\\DXMAP.INF", 'A' + (int)Dgetdrv(), d);
         load_settings();
+    }
+    {                                               /* language: setting or _AKP cookie */
+        long akp;
+        if (lang_cfg == 1) lang_en = 0;
+        else if (lang_cfg == 2) lang_en = 1;
+        else lang_en = Getcookie(0x5F414B50L /* _AKP */, &akp) == C_FOUND &&
+                       ((akp >> 8) & 0xFF) != 1 /* FRG */ && ((akp >> 8) & 0xFF) != 8 /* SWG */;
     }
     build_menu(app.w);
 

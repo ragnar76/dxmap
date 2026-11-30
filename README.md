@@ -37,6 +37,10 @@ und *Map*.
 - Statusleiste mit Pfad und Größe der gewählten Datei
 - Einstellungsfenster, Einstellungen dauerhaft in `DXMAP.INF`
 - Zeitmessung der einzelnen Phasen (Scan, Sortieren, Layout, Zeichnen)
+- Zusammenarbeit mit dem Desktop (AV-Protokoll): Datei öffnen, im Desktop zeigen,
+  über den Desktop löschen; Ordner per `VA_START` oder Drag & Drop übergeben
+- Fortschritt und Abbruch beim Kopieren, Fensterposition wird gemerkt
+- Oberfläche auf Deutsch oder Englisch
 
 ## Systemvoraussetzungen
 
@@ -77,8 +81,10 @@ dass gearbeitet wird.
 ### Start
 
 DxMap öffnet ein Fenster und fragt per Dateiauswahl nach dem Laufwerk oder Ordner.
-Alternativ kann ein Pfad als Argument übergeben werden, z. B. `DXMAP.PRG C:\GAMES`
-oder per Ziehen eines Ordners auf das Programm-Icon am Desktop.
+Alternativ kann ein Pfad als Argument übergeben werden, z. B. `DXMAP.PRG C:\GAMES`,
+oder ein Ordner wird auf das Programm-Icon gezogen. Läuft DxMap schon, nimmt es Ordner
+auch per `VA_START` (Ziehen auf das Icon) und per Drag & Drop auf sein Fenster
+(MiNT/MagiC) entgegen; bei einer Datei wird ihr Ordner gescannt.
 
 ### Maus
 
@@ -86,15 +92,31 @@ oder per Ziehen eines Ordners auf das Programm-Icon am Desktop.
 |---|---|
 | Linksklick auf Kachel | Datei bzw. Ordner wählen; Pfad und Größe erscheinen in der Statusleiste, der Ordner der Datei wird gestrichelt umrandet |
 | Doppelklick | eine Ebene tiefer zoomen, in den Ordner, der die Kachel enthält |
-| Rechtsklick auf Datei | Popup *Kopieren… / Verschieben… / Löschen / Ordner neu einlesen* |
-| Rechtsklick auf graue Ordnerkachel | Popup *Ordner neu einlesen / Hineinzoomen* |
+| Shift+Doppelklick auf Datei | Datei über den Desktop öffnen (AV-Protokoll) |
+| Rechtsklick auf Datei | Popup *Öffnen / Im Desktop zeigen / Kopieren… / Verschieben… / Löschen / Über Desktop löschen / Ordner neu einlesen* |
+| Rechtsklick auf graue Ordnerkachel | Popup *Ordner neu einlesen / Hineinzoomen / Im Desktop öffnen* |
 | Klick in die Pfadleiste | direkt in diesen Ordner springen |
 
 Beim Kopieren und Verschieben wird das Ziel über aufklappende Popups gewählt:
 Laufwerk → Ordner → Unterordner … mit *„hierher“*, *„.. Zurück“*, Blättern bei langen
 Listen, *„Zuletzt“* für das letzte Ziel und *„Dateiauswahl…“* für die normale
 Dateiauswahl. Vor dem Überschreiben und vor dem Löschen wird nachgefragt. Die Treemap
-wird danach ohne neuen Scan angepasst.
+wird danach ohne neuen Scan angepasst. Während des Kopierens zeigt die Statusleiste den
+Fortschritt in Prozent; **Esc** bricht ab, die angefangene Zieldatei wird gelöscht.
+
+### Zusammenarbeit mit dem Desktop
+
+Läuft ein AV-Server (Thing, Jinnee, Gemini, TeraDesk, der MagiC-Desktop …), meldet sich
+DxMap dort an. Was der Server kann, erscheint im Rechtsklick-Popup:
+
+- **Öffnen** – die Datei mit dem zugeordneten Programm öffnen (`AV_STARTPROG`),
+  auch per Shift+Doppelklick
+- **Im Desktop zeigen** – ein Desktop-Fenster auf den Ordner öffnen, die Datei ist
+  markiert (`AV_XWIND`); für Ordnerkacheln *Im Desktop öffnen*
+- **Über Desktop löschen** – der Desktop löscht die Datei (`AV_DELFILE`); ob sie dabei
+  im Papierkorb landet, hängt von dessen Einstellungen ab
+
+Ohne AV-Server fehlen diese Einträge einfach.
 
 ### Tasten
 
@@ -194,14 +216,19 @@ für Dateien. Die Datei lässt sich in jede Tabellenkalkulation laden.
 - **Ordnerränder anzeigen** – Ordner bekommen einen 1-Pixel-Rahmen
 - **Kissen-Schattierung (Farbmodus)** – nur ab 256 Farben wählbar
 - **Mindestgröße** – Popup-Liste 1 bis 16 Pixel (1 = jede Datei einzeln)
+- **Sprache** – *Automatisch* (nach dem `_AKP`-Cookie: Deutsch bei deutscher oder
+  Schweizer Sprachkennung, sonst Englisch; ohne Cookie Deutsch), *Deutsch* oder
+  *English*; gilt nach einem Neustart von DxMap
 - **Versteckte Dateien mitzählen** – gilt ab dem nächsten Scan
 - **Nicht scannen** – Ausschlussliste, durch `;` getrennt. Ein Eintrag mit `:` oder
   `\` ist ein vollständiger Pfad (`U:\PROC`), sonst ein Ordnername, der überall
   übersprungen wird (`.git`). Voreinstellung: `U:\PROC;U:\KERN;U:\DEV`
 
 **OK** übernimmt, **Abbruch** verwirft, **Sichern** übernimmt und schreibt
-`DXMAP.INF` in das Verzeichnis, aus dem DxMap gestartet wurde. Die Datei wird beim
-Start gelesen und ist eine einfache Textdatei:
+`DXMAP.INF` in das Verzeichnis, aus dem DxMap gestartet wurde, einschließlich Position
+und Größe des Hauptfensters. Existiert die Datei, wird beim Beenden nur die
+Fensterposition darin aktualisiert. Die Datei wird beim Start gelesen und ist eine
+einfache Textdatei:
 
 ```
 ; DxMap settings
@@ -211,7 +238,9 @@ hidden=1
 minpx=2
 agecolor=0
 free=1
+lang=0
 exclude=U:\PROC;U:\KERN;U:\DEV
+win=40,60,560,300
 color0=0
 color1=1
 ...
