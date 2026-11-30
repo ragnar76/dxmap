@@ -42,7 +42,7 @@ long _stksize = 32768L;
  * lang_en is decided once at start (menus and windows are built from it) */
 static int lang_cfg, lang_en;
 #define L(de, en)   (lang_en ? (en) : (de))
-#define APPVERSION  "0.1.0"
+#define APPVERSION  "0.2.0"
 
 typedef unsigned long long u64;
 typedef unsigned long      u32;
