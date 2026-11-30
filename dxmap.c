@@ -22,6 +22,7 @@
 #include <mint/osbind.h>
 #include <mint/mintbind.h>
 #include <mint/ostruct.h>
+#include <mint/cookie.h>
 #include <windom.h>
 
 #ifndef __CDECL
@@ -3196,33 +3197,240 @@ static void op_delete(Node *n)
     finish_op();
 }
 
+/* ---------------------------------------------------------------------------------
+ * Desktop integration
+ *  - AV protocol (Thing, Jinnee, Gemini, MagiC desktop, TeraDesk ...): open a file with
+ *    its program (AV_STARTPROG), show it in a desktop window (AV_XWIND), delete via the
+ *    desktop (AV_DELFILE). Only offered if the server announces the message in
+ *    VA_PROTOSTATUS. Strings sent to the server live in global memory (Mxalloc
+ *    MX_GLOBAL), otherwise MiNT's memory protection would stop the server reading them.
+ *  - VA_START: the desktop hands over a folder (folder dropped on the running DxMap's
+ *    icon, or double click when DxMap is the viewer) -> scan it.
+ *  - AP_DRAGDROP: a folder or file dropped on a DxMap window (MiNT/MagiC pipes).
+ * ------------------------------------------------------------------------------- */
+#define AV_PROTOKOLL   0x4700
+#define VA_START       0x4711
+#define AV_STARTPROG   0x4722
+#define AV_EXIT        0x4736
+#define AV_STARTED     0x4738
+#define AV_XWIND       0x4740
+#define AV_DELFILE     0x4757
+#define VA_FILEDELETED 0x4758
+
+static char *av_mem;                     /* 2 * PATHLEN of global memory */
+static int   av_ok;
+
+static void av_init(void)
+{
+    long m = Mxalloc(2L * PATHLEN, MX_GLOBAL | 3);
+    if (m <= 0) m = (long)Malloc(2L * PATHLEN);
+    av_mem = m > 0 ? (char *)m : NULL;
+    av_ok = av_mem && AvInit("DXMAP   ", 0x0002 /* VA_START understood */, 1000L) >= 0;
+}
+
+static int av_can(int word, int bit)
+{
+    INT16 *st;
+    if (!av_ok || !(st = AvStatus())) return 0;
+    return (st[word] >> bit) & 1;
+}
+#define AV_CAN_OPEN   av_can(0, 5)
+#define AV_CAN_XWIND  av_can(0, 11)
+#define AV_CAN_DEL    av_can(1, 1)
+
+static int av_open_file(const Node *n)
+{
+    if (!AV_CAN_OPEN || !build_path(n, av_mem, PATHLEN)) return 0;
+    ApplWrite(app.avid, AV_STARTPROG, ADR(av_mem), 0, 0, 0);
+    return 1;
+}
+
+/* open a desktop window on the folder; for a file the wildcard selects it */
+static int av_show(const Node *n)
+{
+    const Node *dir = n->isdir ? n : n->parent;
+    int len;
+    if (!AV_CAN_XWIND || !dir || !build_path(dir, av_mem, PATHLEN - 2)) return 0;
+    len = (int)strlen(av_mem);
+    if (len && av_mem[len - 1] != '\\') strcat(av_mem, "\\");
+    strncpy(av_mem + PATHLEN, n->isdir ? "*" : n->name, PATHLEN - 1);
+    av_mem[2 * PATHLEN - 1] = 0;
+    ApplWrite(app.avid, AV_XWIND, ADR(av_mem), ADR(av_mem + PATHLEN), n->isdir ? 0x0005 : 0x0007);
+    return 1;
+}
+
+static void av_delete(Node *n)
+{
+    INT16 msg[8];
+    char t[48], b[200];
+    if (!AV_CAN_DEL || !build_path(n, av_mem, PATHLEN)) return;
+    safe_text(t, n->name, 36);
+    sprintf(b, "[2][Datei " UE "ber den Desktop|l" OE "schen?|%s][L" OE "schen|Abbruch]", t);
+    if (FormAlert(2, b) != 1) return;
+    ApplWrite(app.avid, AV_DELFILE, ADR(av_mem), 0, 0, 0);
+    mouse_busy(1);
+    if (!AvWaitfor(VA_FILEDELETED, msg, 10000L)) msg[3] = 0;
+    mouse_busy(0);
+    if (msg[3] == 1 && !file_exists(av_mem)) {
+        snprintf(status_msg, sizeof status_msg, "Gel" OE "scht (Desktop): %s", n->name);
+        node_remove(n);
+        finish_op();
+    } else {
+        snprintf(status_msg, sizeof status_msg, "Desktop hat nicht gel" OE "scht: %s", n->name);
+        update_info();
+    }
+}
+
+/* first argument of an Atari command line; 'quoted' arguments with '' for a quote */
+static void first_arg(const char *src, char *dst, int max)
+{
+    int n = 0;
+    while (*src == ' ') src++;
+    if (*src == '\'') {
+        src++;
+        while (*src && n < max - 1) {
+            if (*src == '\'') { if (src[1] == '\'') { dst[n++] = '\''; src += 2; continue; } break; }
+            dst[n++] = *src++;
+        }
+    } else
+        while (*src && *src != ' ' && n < max - 1) dst[n++] = *src++;
+    dst[n] = 0;
+}
+
+/* scan a folder handed over by the desktop; for a file, its folder */
+static void open_path(const char *p)
+{
+    char path[PATHLEN];
+    XA xa;
+    int len;
+    strncpy(path, p, sizeof path - 1); path[sizeof path - 1] = 0;
+    len = (int)strlen(path);
+    if (!len) return;
+    if (path[len - 1] != '\\' && path[len - 1] != ':') {
+        int isdir = 0;
+        if (use_mint) isdir = Fxattr(0, path, &xa) == 0 && (xa.mode & XA_IFMT) == XA_IFDIR;
+        else          isdir = (Fattrib(path, 0, 0) & 0x10) != 0;
+        if (!isdir) {
+            char *bs = strrchr(path, '\\');
+            if (bs) *bs = 0;
+        }
+    }
+    start_scan(path);
+}
+
+static void __CDECL on_vastart(WINDOW *win, short buff[8])
+{
+    char *cmd = *(char **)&buff[3];
+    char arg[PATHLEN];
+    if (cmd) {
+        first_arg(cmd, arg, sizeof arg);
+        if (arg[0]) open_path(arg);
+    }
+    ApplWrite(buff[1], AV_STARTED, buff[3], buff[4], 0, 0, 0);
+}
+
+/* AP_DRAGDROP receiver: answer with "ARGS" as the wanted type, read the file names */
+#define DD_OK   0
+#define DD_NAK  1
+#define DD_EXT  2
+
+static void __CDECL on_dragdrop(WINDOW *win, short buff[8])
+{
+    static char pipe[] = "U:\\PIPE\\DRAGDROP.AA";
+    char exts[32], hdr[128], *data = NULL;
+    unsigned short hlen;
+    long fd, size, oldsig;
+    int done = 0;
+
+    if (!use_mint) return;
+    pipe[17] = (char)((buff[7] >> 8) & 0xFF);
+    pipe[18] = (char)(buff[7] & 0xFF);
+    fd = Fopen(pipe, 2);
+    if (fd < 0) return;
+    oldsig = Psignal(13 /* SIGPIPE */, (long)1 /* SIG_IGN */);
+    memset(exts, 0, sizeof exts);
+    memcpy(exts, "ARGS", 4);
+    hdr[0] = DD_OK;
+    Fwrite((short)fd, 1, hdr);
+    Fwrite((short)fd, 32, exts);
+    while (!done) {
+        if (Fread((short)fd, 2, &hlen) != 2 || hlen < 8) break;
+        if (hlen <= sizeof hdr) {
+            if (Fread((short)fd, hlen, hdr) != hlen) break;
+        } else {                                          /* long names: keep type+size */
+            long rest = hlen - (long)sizeof hdr;
+            char skip[64];
+            if (Fread((short)fd, sizeof hdr, hdr) != (long)sizeof hdr) break;
+            while (rest > 0) {
+                long k = rest > (long)sizeof skip ? (long)sizeof skip : rest;
+                if (Fread((short)fd, k, skip) != k) { rest = -1; break; }
+                rest -= k;
+            }
+            if (rest < 0) break;
+        }
+        size = ((long)(unsigned char)hdr[4] << 24) | ((long)(unsigned char)hdr[5] << 16) |
+               ((long)(unsigned char)hdr[6] << 8) | (unsigned char)hdr[7];
+        if (memcmp(hdr, "ARGS", 4) || size <= 0 || size > 4 * PATHLEN ||
+            !(data = (char *)malloc(size + 1))) {
+            char c = DD_EXT;                              /* please try another type */
+            Fwrite((short)fd, 1, &c);
+            continue;
+        }
+        { char c = DD_OK; Fwrite((short)fd, 1, &c); }
+        if (Fread((short)fd, size, data) == size) {
+            char arg[PATHLEN];
+            data[size] = 0;
+            first_arg(data, arg, sizeof arg);
+            if (arg[0]) open_path(arg);
+        }
+        done = 1;
+    }
+    if (data) free(data);
+    Fclose((short)fd);
+    Psignal(13, oldsig);
+}
+
 static void file_popup(Node *n, short mx, short my)
 {
-    static char *items[4] = { "  Kopieren...  ", "  Verschieben...  ", "  L" OE "schen  ",
-                              "  Ordner neu einlesen  " };
-    int r;
+    enum { P_OPEN, P_SHOW, P_COPY, P_MOVE, P_DEL, P_AVDEL, P_RESCAN };
+    char *items[8];
+    int kind[8], n_ = 0, r;
 
     if (n->flags & NF_FREE) return;                 /* not a real file */
+    if (AV_CAN_OPEN)  { items[n_] = "  " OEC "ffnen  ";          kind[n_++] = P_OPEN; }
+    if (AV_CAN_XWIND) { items[n_] = "  Im Desktop zeigen  ";     kind[n_++] = P_SHOW; }
+    items[n_] = "  Kopieren...  ";                               kind[n_++] = P_COPY;
+    items[n_] = "  Verschieben...  ";                            kind[n_++] = P_MOVE;
+    items[n_] = "  L" OE "schen  ";                              kind[n_++] = P_DEL;
+    if (AV_CAN_DEL)   { items[n_] = "  " UE "ber Desktop l" OE "schen  "; kind[n_++] = P_AVDEL; }
+    items[n_] = "  Ordner neu einlesen  ";                       kind[n_++] = P_RESCAN;
     busy = 1;
     popup_x = mx; popup_y = my;
     select_node(n);
-    r = run_popup_tree(items, 4, mx, my);
+    r = run_popup_tree(items, n_, mx, my);
     busy = 0;
-    if      (r == 0) op_copy(n);
-    else if (r == 1) op_move(n);
-    else if (r == 2) op_delete(n);
-    else if (r == 3) rescan_dir(n->parent);
+    if (r < 0 || r >= n_) return;
+    switch (kind[r]) {
+    case P_OPEN:   av_open_file(n); break;
+    case P_SHOW:   av_show(n); break;
+    case P_COPY:   op_copy(n); break;
+    case P_MOVE:   op_move(n); break;
+    case P_DEL:    op_delete(n); break;
+    case P_AVDEL:  av_delete(n); break;
+    case P_RESCAN: rescan_dir(n->parent); break;
+    }
 }
 
 /* right click on a (lumped) folder cell: no file operations, but it can be re-read */
 static void dir_popup(Node *n, short mx, short my)
 {
-    static char *items[2] = { "  Ordner neu einlesen  ", "  Hineinzoomen  " };
+    static char *items[3] = { "  Ordner neu einlesen  ", "  Hineinzoomen  ", "  Im Desktop " OEC "ffnen  " };
     int r;
     select_node(n);
-    r = run_popup_tree(items, 2, mx, my);
+    r = run_popup_tree(items, AV_CAN_XWIND ? 3 : 2, mx, my);
     if (r == 0) rescan_dir(n);
     else if (r == 1) set_view(n, 1);
+    else if (r == 2) av_show(n);
 }
 
 static OBJECT menutree[M_NOBJ];
@@ -3699,7 +3907,10 @@ static void __CDECL on_click(WINDOW *win, short buff[8])
                 else             file_popup(c->n, mx, my);
             } else {
                 select_node(c->n);
-                if (evnt.nb_click >= 2) zoom_in();
+                if (evnt.nb_click >= 2) {
+                    if ((evnt.mkstate & (K_LSHIFT | K_RSHIFT)) && !c->n->isdir) av_open_file(c->n);
+                    else zoom_in();
+                }
             }
             return;
         }
@@ -3748,6 +3959,9 @@ int main(int argc, char **argv)
     EvntAttach(mainwin, WM_XBUTTON, on_click);
     EvntAttach(NULL, WM_XTIMER, on_timer);
     EvntAttach(NULL, AP_TERM,   on_apterm);
+    EvntAttach(NULL, VA_START,  on_vastart);
+    EvntAttach(NULL, AP_DRAGDROP, on_dragdrop);
+    EvntAttach(mainwin, AP_DRAGDROP, on_dragdrop);
 
     WindSetPtr(mainwin, WF_MENU, menutree, menu_unhilight);
     WindSetPtr(mainwin, WF_HILIGHT, (void *)menu_hilight, NULL);
@@ -3779,7 +3993,8 @@ int main(int argc, char **argv)
     }
     relayout();
 
-    if (argc > 1 && argv[1][0]) start_scan(argv[1]);
+    av_init();
+    if (argc > 1 && argv[1][0]) open_path(argv[1]);
     else                        want_open = 1;
 
     while (!endprog) {
@@ -3809,6 +4024,7 @@ int main(int argc, char **argv)
         if (want_open && !endprog) { want_open = 0; choose_folder(); }
     }
 
+    if (av_ok) AvExit();
     pool_free_all();
     free(cells);
     free(frames);
