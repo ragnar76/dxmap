@@ -264,8 +264,16 @@ Zeichnen sowie die Zahl der Kacheln dazu.
 ## Herunterladen
 
 Fertige Programme gibt es unter
-[Releases](https://github.com/ragnar76/dxmap/releases). Die passende Datei nach
-Prozessor wählen (siehe oben) und z. B. in `DXMAP.PRG` umbenennen.
+[Releases](https://github.com/ragnar76/dxmap/releases), als ZIP-Archiv je Prozessor:
+
+| Archiv | für |
+|---|---|
+| `dxmap-<version>-68000.zip` | jeden 68000 aufwärts (ST/STE, TT, Falcon, Milan, Hades, EmuTOS …) |
+| `dxmap-<version>-68020-060.zip` | 68020–68060 (TT, Falcon, Hades, Milan, ARAnyM) |
+| `dxmap-<version>-coldfire.zip` | ColdFire V4e (FireBee) |
+
+Jedes Archiv enthält einen Ordner `DXMAP` mit dem Programm `DXMAP.PRG`, dieser
+Anleitung (`README.MD`) und dem Lizenztext (`LICENSE.TXT`).
 
 ## Selbst bauen
 
@@ -278,6 +286,7 @@ Benötigt wird die m68k-atari-mint-Cross-Toolchain mit
 
 ```sh
 make            # baut dxmap.prg, dxmap020.prg und dxmapcf.prg
+make dist       # dazu die Release-Archive in dist/ (ein ZIP je Prozessor)
 make clean
 ```
 

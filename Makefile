@@ -22,5 +22,27 @@ dxmapcf.prg: dxmap.c
 	$(CC) $(CFLAGS) -mcpu=5475 -o $@ $< $(LIBS)
 	$(STRIP) $@
 
+# Release archives: one ZIP per CPU in dist/, each with a folder DXMAP\ containing the
+# program (always named DXMAP.PRG), README.MD and LICENSE.TXT (CR/LF line ends for the
+# Atari). Only the fixed paths dist and dist/tmp are ever removed.
+VERSION := $(shell sed -n 's/^\#define APPVERSION *"\(.*\)"/\1/p' dxmap.c)
+
+dist: all
+	rm -rf dist
+	mkdir -p dist
+	for v in 68000:dxmap.prg 68020-060:dxmap020.prg coldfire:dxmapcf.prg; do \
+		cpu=$${v%%:*}; prg=$${v#*:}; \
+		rm -rf dist/tmp && mkdir -p dist/tmp/DXMAP || exit 1; \
+		cp $$prg dist/tmp/DXMAP/DXMAP.PRG; \
+		sed 's/$$/\r/' README.md > dist/tmp/DXMAP/README.MD; \
+		sed 's/$$/\r/' LICENSE   > dist/tmp/DXMAP/LICENSE.TXT; \
+		(cd dist/tmp && zip -q -X -r ../dxmap-$(VERSION)-$$cpu.zip DXMAP) || exit 1; \
+	done
+	rm -rf dist/tmp
+	ls -l dist
+
 clean:
 	rm -f dxmap.prg dxmap020.prg dxmapcf.prg
+	rm -rf dist
+
+.PHONY: all dist clean

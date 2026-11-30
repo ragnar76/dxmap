@@ -1,6 +1,7 @@
 # Build-Ergebnisse (per make erzeugbar)
 *.prg
 *.o
+dist/
 
 # Referenzmaterial: Fremd-Quelltexte und große PDFs (~130 MB), atariprofibuch ist ein eigenes Repo
 docs/
