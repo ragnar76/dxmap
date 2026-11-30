@@ -86,6 +86,8 @@ static char excl_str[40] = "U:\\PROC;U:\\KERN;U:\\DEV";
 static char excl[12][40];
 static int  nexcl = -1;                 /* -1 = not parsed yet */
 static Node *partial;                   /* folder being re-read (partial scan) */
+static short win_pos[4];                /* main window x, y, w, h from DXMAP.INF (0 = none) */
+static int   main_closed;
 static u64   partial_old;
 static int   scanning, endprog, oom, cells_full, want_open;
 static u32   n_files, n_dirs, scan_steps;
@@ -2470,6 +2472,13 @@ static void load_settings(void)
     FILE *f = fopen(inf_path, "r");
     if (!f) return;
     while (fgets(line, sizeof line, f)) {
+        if (!strncmp(line, "win=", 4)) {
+            int x, y, w, h;
+            if (sscanf(line + 4, "%d,%d,%d,%d", &x, &y, &w, &h) == 4) {
+                win_pos[0] = x; win_pos[1] = y; win_pos[2] = w; win_pos[3] = h;
+            }
+            continue;
+        }
         if (!strncmp(line, "exclude=", 8)) {
             int n;
             strncpy(excl_str, line + 8, sizeof excl_str - 1);
@@ -2499,14 +2508,43 @@ static void load_settings(void)
     scan_mask = show_hidden ? 0x17 : 0x10;
 }
 
+/* at exit: replace only the "win=" line of an existing DXMAP.INF, the other
+ * settings stay as the user saved them (a key pressed for a moment is not stored) */
+static void save_win_pos(void)
+{
+    static char lines[40][80];
+    char l[80];
+    int n = 0, i;
+    FILE *f = fopen(inf_path, "r");
+    if (!f || win_pos[2] <= 0) { if (f) fclose(f); return; }
+    while (n < 39 && fgets(l, sizeof l, f))
+        if (strncmp(l, "win=", 4)) strcpy(lines[n++], l);
+    fclose(f);
+    f = fopen(inf_path, "w");
+    if (!f) return;
+    for (i = 0; i < n; i++) fputs(lines[i], f);
+    fprintf(f, "win=%d,%d,%d,%d\n", win_pos[0], win_pos[1], win_pos[2], win_pos[3]);
+    fclose(f);
+}
+
+static void remember_pos(void)
+{
+    if (mainwin && !main_closed)
+        wind_get(mainwin->handle, WF_CURRXYWH, &win_pos[0], &win_pos[1], &win_pos[2], &win_pos[3]);
+}
+
 static int save_settings(void)
 {
-    FILE *f = fopen(inf_path, "w");
+    FILE *f;
+    remember_pos();
+    f = fopen(inf_path, "w");
     if (!f) return 0;
     int i;
     fprintf(f, "; " APPNAME " settings\ndirs=%d\ncushions=%d\nhidden=%d\nminpx=%d\n",
             show_dirs, cushions_on, show_hidden, min_px);
     fprintf(f, "agecolor=%d\nfree=%d\nexclude=%s\n", age_mode, show_free, excl_str);
+    if (win_pos[2] > 0)
+        fprintf(f, "win=%d,%d,%d,%d\n", win_pos[0], win_pos[1], win_pos[2], win_pos[3]);
     for (i = 0; i < NNAMED; i++) fprintf(f, "color%d=%d\n", i, cat_color[i]);
     return fclose(f) == 0;
 }
@@ -2652,12 +2690,26 @@ static int file_exists(const char *path)
     return 0;
 }
 
+/* Esc pressed? Polls the AES keyboard without waiting (other keys are dropped) */
+static int esc_pressed(void)
+{
+    short msg[8], d, key = 0;
+    int ev = evnt_multi(MU_KEYBD | MU_TIMER, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+                        msg, 0L, &d, &d, &d, &d, &key, &d);
+    return (ev & MU_KEYBD) && (key & 0xFF) == 0x1B;
+}
+
+#define COPY_ABORT  (-1000L)
+
+/* copy with progress in the status bar (every 250 ms) and Esc to abort */
 static long copy_file(const char *src, const char *dst)
 {
-    long hs, hd, r = 0, n, bufsz = 32768L;
+    long hs, hd, r = 0, n, bufsz = 32768L, total, done = 0;
     char *buf;
+    const char *name;
     _DOSTIME dt;
     int have_dt;
+    clock_t last = clock();
 
     buf = (char *)malloc(bufsz);
     if (!buf) { bufsz = 4096L; buf = (char *)malloc(bufsz); }
@@ -2669,11 +2721,22 @@ static long copy_file(const char *src, const char *dst)
     if (hd < 0) { Fclose((short)hs); free(buf); return hd; }
 
     have_dt = (Fdatime(&dt, (short)hs, 0) == 0);
+    total = Fseek(0L, (short)hs, 2);
+    Fseek(0L, (short)hs, 0);
+    name = strrchr(src, '\\'); name = name ? name + 1 : src;
     for (;;) {
         n = Fread((short)hs, bufsz, buf);
         if (n < 0) { r = n; break; }
         if (n == 0) break;
         if (Fwrite((short)hd, n, buf) != n) { r = -1; break; }
+        done += n;
+        if (esc_pressed()) { r = COPY_ABORT; break; }
+        if ((clock_t)(clock() - last) >= 50 && total > 0) {
+            last = clock();
+            snprintf(status_msg, sizeof status_msg, "Kopiere %s: %ld %%  (Esc = Abbruch)", name,
+                     (long)((double)done * 100.0 / (double)total));
+            update_info();
+        }
     }
     if (r == 0 && have_dt) Fdatime(&dt, (short)hd, 1);
     Fclose((short)hs);
@@ -3134,7 +3197,12 @@ static void op_copy(Node *n)
     graf_mouse(BUSYBEE, 0L);
     r = copy_file(src, dst);
     graf_mouse(ARROW, 0L);
-    if (r < 0) { err_alert("Kopieren fehlgeschlagen", n->name, r); return; }
+    if (r == COPY_ABORT) {
+        snprintf(status_msg, sizeof status_msg, "Kopieren abgebrochen: %s", n->name);
+        update_info();
+        return;
+    }
+    if (r < 0) { status_msg[0] = 0; err_alert("Kopieren fehlgeschlagen", n->name, r); return; }
 
     strncpy(nm, n->name, sizeof nm - 1); nm[sizeof nm - 1] = 0;
     note_new_file(dst, size, mt);
@@ -3166,7 +3234,12 @@ static void op_move(Node *n)
         }
     }
     graf_mouse(ARROW, 0L);
-    if (r < 0) { err_alert("Verschieben fehlgeschlagen", nm, r); return; }
+    if (r == COPY_ABORT) {
+        snprintf(status_msg, sizeof status_msg, "Verschieben abgebrochen: %s", nm);
+        update_info();
+        return;
+    }
+    if (r < 0) { status_msg[0] = 0; err_alert("Verschieben fehlgeschlagen", nm, r); return; }
 
     if (copied != 2) node_remove(n);
     note_new_file(dst, size, mt);
@@ -3802,6 +3875,8 @@ static void __CDECL on_geom(WINDOW *win, short buff[8])
 
 static void __CDECL on_destroy(WINDOW *win, short buff[8])
 {
+    remember_pos();                     /* still valid here (EV_TOP, before WinDom's own) */
+    main_closed = 1;
     endprog = 1;
 }
 
@@ -3989,7 +4064,12 @@ int main(int argc, char **argv)
     update_info();
     {
         short ww = (short)(app.w * 2 / 3), wh = (short)(app.h * 2 / 3);
-        WindOpen(mainwin, app.x + (app.w - ww) / 2, app.y + (app.h - wh) / 2, ww, wh);
+        short wx = app.x + (app.w - ww) / 2, wy = app.y + (app.h - wh) / 2;
+        if (win_pos[2] >= 200 && win_pos[3] >= 120 && win_pos[0] >= app.x && win_pos[1] >= app.y &&
+            win_pos[0] + win_pos[2] <= app.x + app.w && win_pos[1] + win_pos[3] <= app.y + app.h) {
+            wx = win_pos[0]; wy = win_pos[1]; ww = win_pos[2]; wh = win_pos[3];   /* from DXMAP.INF */
+        }
+        WindOpen(mainwin, wx, wy, ww, wh);
     }
     relayout();
 
@@ -4025,6 +4105,7 @@ int main(int argc, char **argv)
     }
 
     if (av_ok) AvExit();
+    save_win_pos();                                  /* only if DXMAP.INF exists */
     pool_free_all();
     free(cells);
     free(frames);
