@@ -49,9 +49,12 @@ typedef struct node {
     struct node *parent, *child, *next, *todo;
     char *name;
     u64 size;
+    u32 mtime;                          /* DOS date << 16 | DOS time, 0 = unknown */
     unsigned char isdir, hue, flags;
 } Node;
-#define NF_OPEN   0x01                  /* tree view: folder expanded */
+#define NF_OPEN    0x01                 /* tree view: folder expanded */
+#define NF_FREE    0x02                 /* pseudo file: free space of the drive */
+#define NF_UNKNOWN 0x04                 /* extension not in the table, colour by hash */
 
 typedef struct { short x, y, w, h; Node *n; } Cell;
 
@@ -67,6 +70,7 @@ static int   nback, nfwd;
 static void lists_refresh(void);
 static void lists_follow_sel(void);
 static int  ci_prefix(const char *s, const char *pre);
+static void free_add(void);
 static int   scanning, endprog, oom, cells_full, want_open;
 static u32   n_files, n_dirs, scan_steps;
 static clock_t scan_t0, scan_ticks;             /* scan start / duration, 200 Hz ticks */
@@ -115,7 +119,19 @@ static int   cushion_ok, cushions_on, show_dirs = 1;
 static const int min_steps[] = { 1, 2, 3, 4, 6, 8, 12, 16 };
 #define NMIN  ((int)(sizeof min_steps / sizeof min_steps[0]))
 static int   min_px = 2;
-static short pen_hi[NHUES], pen_lo[NHUES], pen_top[NHUES];
+/* Colour numbers: 0..11 named colours (file types can be mapped to any of them),
+ * 12..19 age steps (new .. old, unknown). */
+#define NNAMED   12
+#define NAGE     8
+#define NCOL     (NNAMED + NAGE)
+static short pen_hi[NCOL], pen_lo[NCOL], pen_top[NCOL];
+
+/* file type categories = hue values from the extension table, 12 = unknown extension */
+#define NCAT     13
+static int   cat_color[NNAMED] = { 0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11 };
+static int   age_mode, show_free = 1, filter_cat = -1;
+static Node *free_node;
+static u32   today_days;
 
 static char  title[PATHLEN + 64], scan_root[PATHLEN], status_msg[PATHLEN];
 /* own status bar at the bottom of the work area (the AES info line sits under the title,
@@ -128,16 +144,30 @@ static int   busy, use_mint;
 #define M_OPEN     10
 #define M_PREF     12
 #define M_QUIT     14
-#define M_COLOR    16
-#define M_REFRESH  17
-#define M_ZIN      19
-#define M_ZOUT     20
-#define M_BACK     21
-#define M_FWD      22
-#define M_HOME     23
-#define M_TOP      25
-#define M_TREE     26
-#define M_NOBJ     27
+#define VM(i)      (16 + (i))          /* entries of the "Ansicht" drop-down */
+#define M_COLOR    VM(0)
+#define M_AGE      VM(1)
+#define M_FREE     VM(2)
+#define M_FILTER   VM(3)
+#define M_COLORS   VM(4)
+#define M_REFRESH  VM(6)
+#define M_ZIN      VM(8)
+#define M_ZOUT     VM(9)
+#define M_BACK     VM(10)
+#define M_FWD      VM(11)
+#define M_HOME     VM(12)
+#define M_TOP      VM(14)
+#define M_TREE     VM(15)
+#define NV         16
+#define M_NOBJ     VM(NV)
+
+static const char *cat_name[NCAT] = {
+    "Ohne Endung", "Programme", "Archive/Disk-Images", "Konfiguration", "Bilder",
+    "Musik/Klang", "Video/Animation", "Texte/Dokumente", "Quelltexte",
+    "System/Treiber/Fonts", "Daten", "Tempor" "\204" "r/Backup", "Unbekannte Endung" };
+static const char *col_name[NNAMED] = {
+    "Grau", "Rot", "Orange", "Gelb", "Gelbgr" "\201" "n", "Gr" "\201" "n", "T" "\201" "rkis",
+    "Cyan", "Himmelblau", "Blau", "Violett", "Magenta" };
 
 static void fmt_size(u64 s, char *buf)
 {
@@ -255,7 +285,7 @@ static unsigned char hue_for_name(const char *name)
             if (ext_key[mid] < key) lo = mid + 1; else hi = mid - 1;
         }
     }
-    return (unsigned char)(1 + hash % (NHUES - 1));
+    return (unsigned char)(0x80 | (1 + hash % (NHUES - 1)));   /* 0x80: not in the table */
 }
 
 /* Block allocator for the tree: node and name come in ONE piece from 32 KB blocks
@@ -306,7 +336,11 @@ static Node *new_node(Node *parent, const char *name, int isdir, u64 size)
     n->size   = size;
     if (parent) { n->next = parent->child; parent->child = n; }
     tb = probing ? clock() : 0;
-    if (!isdir) n->hue = hue_for_name(name);
+    if (!isdir) {
+        unsigned char h = hue_for_name(name);
+        n->hue = h & 0x7F;
+        if (h & 0x80) n->flags |= NF_UNKNOWN;
+    }
     if (probing) {
         clock_t tc = isdir ? tb : clock();
         t_hue  += tc - tb;
@@ -425,7 +459,10 @@ static int scan_dir_mint(Node *d, const char *dir)
             if (!n) { oom = 1; break; }
             n->todo = todo; todo = n; n_dirs++;
         } else if ((xa.mode & XA_IFMT) == XA_IFREG) {
-            if (!new_node(d, nm, 0, (u64)(unsigned long)xa.size)) { oom = 1; break; }
+            Node *n = new_node(d, nm, 0, (u64)(unsigned long)xa.size);
+            if (!n) { oom = 1; break; }
+            /* XATTR: mtime (time) then mdate (date) as two words */
+            n->mtime = ((xa.mtime & 0xFFFFUL) << 16) | (xa.mtime >> 16);
             n_files++;
         }
     }
@@ -470,9 +507,10 @@ static void scan_step(void)
                 if (!n) { oom = 1; break; }
                 n->todo = todo; todo = n; n_dirs++;
             } else {
-                if (!new_node(d, nm, 0, (u64)(unsigned long)scan_dta.dta_size)) {
-                    oom = 1; break;
-                }
+                Node *n = new_node(d, nm, 0, (u64)(unsigned long)scan_dta.dta_size);
+                if (!n) { oom = 1; break; }
+                n->mtime = ((u32)(unsigned short)scan_dta.dta_date << 16) |
+                           (unsigned short)scan_dta.dta_time;
                 n_files++;
             }
         }
@@ -830,8 +868,11 @@ static short nearest_pen(const short *target, short sys_pal[256][3], int npens) 
 
 static void setup_colors(void)
 {
-    static const short hue_deg[NHUES] =
-        { 0, 0, 28, 52, 95, 135, 175, 200, 220, 255, 285, 325 };
+    /* named colours: grey, red, orange, yellow, yellow-green, green, turquoise, cyan,
+     * sky blue, blue, violet, magenta; then the age steps new (red) .. old (blue), grey */
+    static const short hue_deg[NCOL] =
+        { 0, 0, 28, 52, 95, 135, 175, 200, 220, 255, 285, 325,
+          0, 28, 52, 95, 135, 200, 255, 0 };
     short ext[57];
     short sys_pal[256][3];
     int npens, i, hue;
@@ -852,26 +893,59 @@ static void setup_colors(void)
             sys_pal[i][0] = -1;
     }
 
-    for (hue = 0; hue < NHUES; hue++) {
+    for (hue = 0; hue < NCOL; hue++) {
         short rgb[3];
-        int sat = (hue == 0) ? 0 : 750;
-        hsv2rgb(hue_deg[hue], sat, 720, rgb);
+        int grey = (hue == 0 || hue == NCOL - 1);
+        hsv2rgb(hue_deg[hue], grey ? 0 : 750, 720, rgb);
         pen_hi[hue] = nearest_pen(rgb, sys_pal, npens);
-        hsv2rgb(hue_deg[hue], (hue == 0) ? 0 : 850, 380, rgb);
+        hsv2rgb(hue_deg[hue], grey ? 0 : 850, 380, rgb);
         pen_lo[hue] = nearest_pen(rgb, sys_pal, npens);
-        hsv2rgb(hue_deg[hue], (hue == 0) ? 0 : 400, 960, rgb);
+        hsv2rgb(hue_deg[hue], grey ? 0 : 400, 960, rgb);
         pen_top[hue] = nearest_pen(rgb, sys_pal, npens);
     }
     cushion_ok = 1;
     cushions_on = 1;
 }
 
-static void draw_cushion(const Cell *c)
+/* category of a node for the filter: 0..11 type, 12 unknown extension, -1 none */
+static int cat_of(const Node *n)
+{
+    if (n->isdir || (n->flags & NF_FREE)) return -1;
+    return (n->flags & NF_UNKNOWN) ? 12 : n->hue;
+}
+
+static long dos_days(u32 date)                   /* DOS date -> days, good enough for ages */
+{
+    long y = 1980 + ((date >> 9) & 0x7F), m = (date >> 5) & 15, d = date & 31;
+    return y * 365 + y / 4 + (m ? m - 1 : 0) * 304 / 10 + d;
+}
+
+static int age_step(const Node *n)
+{
+    static const long lim[] = { 7, 31, 182, 365, 730, 1825 };
+    long age;
+    int i;
+    if (!n->mtime || !today_days) return NAGE - 1;
+    age = (long)today_days - dos_days(n->mtime >> 16);
+    for (i = 0; i < 6; i++) if (age <= lim[i]) return i;
+    return 6;
+}
+
+/* colour number of a cell: -1 free space, -2 hidden by the filter */
+static int color_of(const Node *n)
+{
+    if (n->flags & NF_FREE) return -1;
+    if (filter_cat >= 0 && cat_of(n) != filter_cat) return -2;
+    if (n->isdir) return 0;
+    if (age_mode) return NNAMED + age_step(n);
+    return cat_color[n->hue];
+}
+
+static void draw_cushion(const Cell *c, int hue)
 {
     short pxy[10];
     short x0 = c->x, y0 = c->y;
     short x1 = c->x + c->w - 1, y1 = c->y + c->h - 1;
-    int hue = c->n->hue;
 
     vsf_color(vh, pen_hi[hue]);
     pxy[0] = x0; pxy[1] = y0;
@@ -917,18 +991,20 @@ static void draw_cushion(const Cell *c)
     }
 }
 
-static void draw_flat(const Cell *c)
+/* nearest of the 16 standard VDI colours for every colour number */
+static const short flatpen[NCOL] = { 8, 2, 10, 6, 11, 3, 13, 5, 12, 4, 15, 7,
+                                     2, 10, 6, 11, 3, 5, 4, 8 };
+
+static void draw_flat(const Cell *c, int hue)
 {
-    static const short flatpen[NHUES] = { 8, 2, 3, 4, 5, 6, 7, 10, 11, 12, 13, 14 };
     short pxy[10];
-    int hue = c->n->hue;
 
     if (planes >= 4) {
         vsf_interior(vh, FIS_SOLID);
         vsf_color(vh, flatpen[hue]);
     } else {
         vsf_interior(vh, FIS_PATTERN);
-        vsf_style(vh, 1 + hue * 2);
+        vsf_style(vh, 1 + (hue % NNAMED) * 2);
         vsf_color(vh, (planes == 2) ? 1 + hue % 3 : 1);
     }
     pxy[0] = c->x; pxy[1] = c->y;
@@ -943,6 +1019,45 @@ static void draw_flat(const Cell *c)
         pxy[2] = pxy[4]; pxy[3] = pxy[1];
         v_pline(vh, 5, pxy);
     }
+}
+
+/* free space: white with hatching; filtered out: plain light area */
+static void draw_special(const Cell *c, int kind)
+{
+    short pxy[10];
+    pxy[0] = c->x; pxy[1] = c->y;
+    pxy[2] = c->x + c->w - 1; pxy[3] = c->y + c->h - 1;
+    vsf_interior(vh, FIS_SOLID);
+    vsf_color(vh, kind == -2 && planes >= 4 ? 8 : 0);
+    vr_recfl(vh, pxy);
+    if (kind == -1) {
+        vsf_interior(vh, FIS_HATCH);
+        vsf_style(vh, 3);
+        vsf_color(vh, planes >= 4 ? 9 : 1);
+        vr_recfl(vh, pxy);
+    } else if (planes < 4) {
+        vsf_interior(vh, FIS_PATTERN);
+        vsf_style(vh, 1);
+        vsf_color(vh, 1);
+        vr_recfl(vh, pxy);
+    }
+    vsf_interior(vh, FIS_SOLID);
+    if (c->w >= 3 && c->h >= 3) {
+        vsl_color(vh, planes >= 4 ? 9 : 1);
+        pxy[4] = pxy[2]; pxy[5] = pxy[3];
+        pxy[6] = pxy[0]; pxy[7] = pxy[3];
+        pxy[8] = pxy[0]; pxy[9] = pxy[1];
+        pxy[2] = pxy[4]; pxy[3] = pxy[1];
+        v_pline(vh, 5, pxy);
+    }
+}
+
+static void draw_cell(const Cell *c)
+{
+    int col = color_of(c->n);
+    if (col < 0) draw_special(c, col);
+    else if (cushions_on) { vsf_interior(vh, FIS_SOLID); draw_cushion(c, col); }
+    else draw_flat(c, col);
 }
 
 static void draw_sel(const Cell *c)
@@ -1088,7 +1203,7 @@ static void __CDECL evnt_draw(WINDOW *win, short buff[8])
         if (c->x > pxy[2] || c->y > pxy[3] ||
             c->x + c->w - 1 < pxy[0] || c->y + c->h - 1 < pxy[1])
             continue;
-        if (cushions_on) draw_cushion(c); else draw_flat(c);
+        draw_cell(c);
         if (c->n == sel) draw_sel(c);
     }
 
@@ -1104,15 +1219,23 @@ static void count_tree(const Node *n, u32 *f, u32 *d)
     const Node *c;
     for (c = n->child; c; c = c->next)
         if (c->isdir) { (*d)++; count_tree(c, f, d); }
-        else (*f)++;
+        else if (!(c->flags & NF_FREE)) (*f)++;
 }
 
 static void update_title(void)
 {
     char path[PATHLEN], sz[40];
     if (view_root) {
+        u64 used = view_root->size;
+        if (free_node && free_node->parent == view_root) used -= free_node->size;
         build_path(view_root, path, sizeof path);
-        fmt_size(view_root->size, sz);
+        fmt_size(used, sz);
+        if (free_node && free_node->parent == view_root) {
+            char fs[24];
+            fmt_size(free_node->size, fs);
+            strcat(sz, ", frei ");
+            strcat(sz, fs);
+        }
         if (scanning) snprintf(title, sizeof title, " %s: %s ", APPNAME, path);
         else {
             u32 f = 0, d = 0;                    /* counts of the current view (zoom!) */
@@ -1143,7 +1266,11 @@ static void update_info(void)
         snprintf(out, cap, "Speicher voll - Ergebnis unvollst" AE "ndig");
     else if (status_msg[0])
         snprintf(out, cap, "%s", status_msg);
-    else if (sel) {
+    else if (sel && (sel->flags & NF_FREE)) {
+        fmt_size(sel->size, sz);
+        snprintf(out, cap, "Freier Speicher auf %s   %s (%lu %%)", root->name, sz,
+                 (unsigned long)(root->size ? sel->size * 100 / root->size : 0));
+    } else if (sel) {
         build_path(sel, path, sizeof path);
         fmt_size(sel->size, sz);
         snprintf(out, cap, "%s   %s", path, sz);
@@ -1187,6 +1314,7 @@ static void start_scan(const char *p)
     root = view_root = sel = todo = NULL;           /* drop the old tree in one go */
     ncells = 0; nframes = 0;                        /* cells point into the pool */
     nback = nfwd = 0;
+    free_node = NULL;
     lists_refresh();                                /* lists must drop their node pointers */
     pool_free_all();
     status_msg[0] = 0;
@@ -1217,6 +1345,7 @@ static void finish_scan(void)
         clock_t t0 = clock();
         finish_dir(root);
         t_sort = clock() - t0;
+        free_add();
     }
     update_title();
     relayout_redraw();                      /* ends with the arrow */
@@ -1377,6 +1506,7 @@ static void top_collect(const Node *d, Node **best, int *nb)
     const Node *c;
     for (c = d->child; c; c = c->next) {
         if (c->isdir) { top_collect(c, best, nb); continue; }
+        if (c->flags & NF_FREE) continue;
         if (*nb < TOPN || c->size > best[*nb - 1]->size) {
             int i = (*nb < TOPN) ? (*nb)++ : TOPN - 1;
             while (i > 0 && best[i - 1]->size < c->size) { best[i] = best[i - 1]; i--; }
@@ -1633,6 +1763,219 @@ static void open_list(int kind)
     lists_refresh();
 }
 
+/* ---- free space of the drive as a tile ------------------------------------------ */
+static void free_remove(void)
+{
+    Node **pp;
+    if (!free_node || !root) { free_node = NULL; return; }
+    for (pp = &root->child; *pp; pp = &(*pp)->next)
+        if (*pp == free_node) { *pp = free_node->next; break; }
+    root->size -= free_node->size;
+    if (sel == free_node) sel = NULL;
+    free_node = NULL;
+}
+
+/* only when a whole drive was scanned ("C:"), not for U: (MiNT's unified drive) */
+static void free_add(void)
+{
+    _DISKINFO di;
+    u64 fr;
+    int c;
+    if (!show_free || !root || free_node || scanning) return;
+    if (strlen(root->name) != 2 || root->name[1] != ':') return;
+    c = root->name[0] & 0xDF;
+    if (c < 'A' || c > 'Z' || c == 'U') return;
+    if (Dfree(&di, c - 'A' + 1) != 0) return;
+    fr = (u64)(unsigned long)di.b_free * (unsigned long)di.b_secsiz * (unsigned long)di.b_clsiz;
+    if (!fr) return;
+    free_node = new_node(root, "<Freier Speicher>", 0, fr);
+    if (!free_node) return;
+    free_node->flags = NF_FREE;
+    free_node->hue = 0;
+    root->size += fr;
+    root->child = msort(root->child);
+}
+
+static void toggle_free(void)
+{
+    if (scanning) return;
+    show_free = !show_free;
+    if (show_free) free_add(); else free_remove();
+    MenuIcheck(mainwin, M_FREE, show_free);
+    update_title(); relayout_redraw(); update_info();
+    lists_refresh();
+}
+
+/* ---- colour by age --------------------------------------------------------------- */
+static void toggle_age(void)
+{
+    age_mode = !age_mode;
+    today_days = (u32)dos_days((u32)(Tgetdate() & 0xFFFF));
+    MenuIcheck(mainwin, M_AGE, age_mode);
+    snprintf(status_msg, sizeof status_msg, "%s", age_mode
+             ? "Farbe nach Alter: Rot bis 1 Woche, Orange 1 Monat, Gelb 6 Mon., Gelbgr" UE "n 1 Jahr, "
+               "Gr" UE "n 2 J., Cyan 5 J., Blau " AE "lter, Grau ohne Datum"
+             : "Farbe nach Dateityp");
+    redraw_all();
+    update_info();
+}
+
+/* ---- filter: show only one file type --------------------------------------------- */
+static void filter_count(const Node *d, u32 *n, u64 *sz)
+{
+    const Node *c;
+    for (c = d->child; c; c = c->next)
+        if (c->isdir) filter_count(c, n, sz);
+        else if (cat_of(c) == filter_cat) { (*n)++; *sz += c->size; }
+}
+
+static void filter_menu(short x, short y)
+{
+    static char items[NCAT + 1][32];
+    static char *list[NCAT + 1];
+    int i, r;
+    for (i = 0; i <= NCAT; i++) {
+        sprintf(items[i], "  %s  ", i ? cat_name[i - 1] : "Alle anzeigen");
+        list[i] = items[i];
+    }
+    r = MenuPopUp(list, x, y, NCAT + 1, -1, filter_cat + 2, P_LIST | P_WNDW | P_CHCK);
+    if (r < 1 || r > NCAT + 1) return;
+    filter_cat = r - 2;
+    if (filter_cat >= 0 && view_root) {
+        u32 n = 0; u64 sz = 0; char b[40];
+        filter_count(view_root, &n, &sz);
+        fmt_size(sz, b);
+        snprintf(status_msg, sizeof status_msg, "Filter %s: %lu Dateien, %s  (F: " AE "ndern)",
+                 cat_name[filter_cat], n, b);
+    } else
+        snprintf(status_msg, sizeof status_msg, "Filter aus");
+    redraw_all();
+    update_info();
+}
+
+/* ---- colour window: one colour per file type --------------------------------------- */
+enum { C_ROOT, C_TITLE, C_ROW0, C_STD = C_ROW0 + 3 * NNAMED, C_SAVE, C_CANCEL, C_OK, C_NOBJ };
+static OBJECT  coltree[C_NOBJ];
+static WINDOW *colwin;
+static int     t_col[NNAMED];
+static char    col_txt[NNAMED][24];
+
+static int  save_settings(void);
+
+static void col_to_tree(void)
+{
+    int i;
+    for (i = 0; i < NNAMED; i++) {
+        OBJECT *sw = &coltree[C_ROW0 + 3 * i + 1];
+        sprintf(col_txt[i], " %s \002", col_name[t_col[i]]);
+        sw->ob_spec.index = (0x00011170L & ~0xFL) | (flatpen[t_col[i]] & 0xF);
+    }
+}
+
+static void col_redraw(WINDOW *win)
+{
+    short x, y, w, h;
+    wind_get(win->handle, WF_CURRXYWH, &x, &y, &w, &h);
+    ApplWrite(_AESapid, WM_REDRAW, win->handle, x, y, w, h);
+}
+
+static void __CDECL col_popup(WINDOW *win, int index, int mode, void *data)
+{
+    static char *list[NNAMED];
+    static char items[NNAMED][24];
+    int row = (int)(long)data, i, r;
+    short x, y, d, mb;
+    for (i = 0; i < NNAMED; i++) { sprintf(items[i], "  %s  ", col_name[i]); list[i] = items[i]; }
+    objc_offset(coltree, index, &x, &y);
+    r = MenuPopUp(list, x, y, NNAMED, -1, t_col[row] + 1, P_LIST | P_WNDW | P_CHCK);
+    if (r >= 1 && r <= NNAMED) { t_col[row] = r - 1; col_to_tree(); }
+    do graf_mkstate(&d, &d, &mb, &d); while (mb);
+    col_redraw(win);
+}
+
+static void __CDECL col_button(WINDOW *win, int index, int mode, void *data)
+{
+    int i;
+    ObjcChange(OC_FORM, win, index, OS_NORMAL, TRUE);
+    if (index == C_STD) {
+        for (i = 0; i < NNAMED; i++) t_col[i] = i;
+        col_to_tree();
+        col_redraw(win);
+        return;
+    }
+    if (index == C_CANCEL) { ApplWrite(_AESapid, WM_DESTROY, win->handle, 0, 0, 0, 0); return; }
+    for (i = 0; i < NNAMED; i++) cat_color[i] = t_col[i];
+    redraw_all();
+    if (index == C_SAVE) {
+        snprintf(status_msg, sizeof status_msg, "%s", save_settings()
+                 ? "Farben gesichert" : "Konnte DXMAP.INF nicht schreiben");
+        update_info();
+        return;
+    }
+    ApplWrite(_AESapid, WM_DESTROY, win->handle, 0, 0, 0, 0);
+}
+
+static void __CDECL colwin_destroy(WINDOW *win, short buff[8])
+{
+    colwin = NULL;
+}
+
+static void colors_window(void)
+{
+    static char title[] = "Farbe je Dateityp:";
+    static char b_std[] = "Standard", b_save[] = "Sichern", b_cancel[] = "Abbruch", b_ok[] = "OK";
+    int i, rh = ch + 6, bh = ch + 4, W = 46 * cw, yb, H;
+    OBJECT *o = coltree;
+
+    if (colwin) { WindSet(colwin, WF_TOP, 0, 0, 0, 0); return; }
+    for (i = 0; i < NNAMED; i++) t_col[i] = cat_color[i];
+    yb = 2 * ch + NNAMED * rh + ch / 2;
+    H = yb + bh + ch;
+    memset(o, 0, sizeof coltree);
+    o[0].ob_next = -1; o[0].ob_head = C_TITLE; o[0].ob_tail = C_OK;
+    o[0].ob_type = G_BOX; o[0].ob_spec.index = 0x00001100L; o[0].ob_width = W; o[0].ob_height = H;
+    o[C_TITLE].ob_next = C_ROW0; o[C_TITLE].ob_head = o[C_TITLE].ob_tail = -1;
+    o[C_TITLE].ob_type = G_STRING; o[C_TITLE].ob_spec.free_string = title;
+    o[C_TITLE].ob_x = 2 * cw; o[C_TITLE].ob_y = ch / 2; o[C_TITLE].ob_width = 18 * cw; o[C_TITLE].ob_height = ch;
+    for (i = 0; i < NNAMED; i++) {
+        OBJECT *l = &o[C_ROW0 + 3 * i], *sw = l + 1, *pp = l + 2;
+        int y = 2 * ch + i * rh;
+        l->ob_next = C_ROW0 + 3 * i + 1; l->ob_head = l->ob_tail = -1;
+        l->ob_type = G_STRING; l->ob_spec.free_string = (char *)cat_name[i];
+        l->ob_x = 2 * cw; l->ob_y = y + 3; l->ob_width = 22 * cw; l->ob_height = ch;
+        sw->ob_next = C_ROW0 + 3 * i + 2; sw->ob_head = sw->ob_tail = -1;
+        sw->ob_type = G_BOX; sw->ob_flags = planes >= 4 ? OF_NONE : OF_HIDETREE;
+        sw->ob_x = 25 * cw; sw->ob_y = y + 3; sw->ob_width = 3 * cw; sw->ob_height = ch;
+        pp->ob_next = C_ROW0 + 3 * i + 3; pp->ob_head = pp->ob_tail = -1;
+        pp->ob_type = G_BUTTON; pp->ob_flags = OF_TOUCHEXIT; pp->ob_state = OS_SHADOWED;
+        pp->ob_spec.free_string = col_txt[i];
+        pp->ob_x = 30 * cw; pp->ob_y = y; pp->ob_width = 14 * cw; pp->ob_height = ch + 4;
+    }
+    {
+        static char *bt[4];
+        int k;
+        bt[0] = b_std; bt[1] = b_save; bt[2] = b_cancel; bt[3] = b_ok;
+        for (k = 0; k < 4; k++) {
+            OBJECT *b = &o[C_STD + k];
+            b->ob_next = k == 3 ? 0 : C_STD + k + 1; b->ob_head = b->ob_tail = -1;
+            b->ob_type = G_BUTTON; b->ob_flags = OF_SELECTABLE | OF_EXIT;
+            if (k == 3) b->ob_flags |= OF_DEFAULT | OF_LASTOB;
+            b->ob_spec.free_string = bt[k];
+            b->ob_x = (2 + k * 11) * cw; b->ob_y = yb; b->ob_width = 9 * cw; b->ob_height = bh;
+        }
+    }
+    col_to_tree();
+    colwin = FormCreate(coltree, WAT_FORM, NULL, " " APPNAME ": Farben ", NULL, TRUE, FALSE);
+    if (!colwin) return;
+    EvntAdd(colwin, WM_DESTROY, colwin_destroy, EV_TOP);
+    for (i = 0; i < NNAMED; i++)
+        ObjcAttachFormFunc(colwin, C_ROW0 + 3 * i + 2, col_popup, (void *)(long)i);
+    ObjcAttachFormFunc(colwin, C_STD,    col_button, NULL);
+    ObjcAttachFormFunc(colwin, C_SAVE,   col_button, NULL);
+    ObjcAttachFormFunc(colwin, C_CANCEL, col_button, NULL);
+    ObjcAttachFormFunc(colwin, C_OK,     col_button, NULL);
+}
+
 static void refresh(void)
 {
     char p[PATHLEN];
@@ -1777,6 +2120,12 @@ static void load_settings(void)
                 int i;
                 for (i = 0; i < NMIN; i++) if (min_steps[i] == v) min_px = v;
             }
+            else if (!strcmp(key, "agecolor")) age_mode = v != 0;
+            else if (!strcmp(key, "free"))     show_free = v != 0;
+            else if (!strncmp(key, "color", 5)) {
+                int k = atoi(key + 5);
+                if (k >= 0 && k < NNAMED && v >= 0 && v < NNAMED && key[5]) cat_color[k] = v;
+            }
         }
     fclose(f);
     scan_mask = show_hidden ? 0x17 : 0x10;
@@ -1786,8 +2135,11 @@ static int save_settings(void)
 {
     FILE *f = fopen(inf_path, "w");
     if (!f) return 0;
+    int i;
     fprintf(f, "; " APPNAME " settings\ndirs=%d\ncushions=%d\nhidden=%d\nminpx=%d\n",
             show_dirs, cushions_on, show_hidden, min_px);
+    fprintf(f, "agecolor=%d\nfree=%d\n", age_mode, show_free);
+    for (i = 0; i < NNAMED; i++) fprintf(f, "color%d=%d\n", i, cat_color[i]);
     return fclose(f) == 0;
 }
 
@@ -2018,7 +2370,7 @@ static Node *find_dir(const char *path)
     return d;
 }
 
-static void note_new_file(const char *dst, u64 size)
+static void note_new_file(const char *dst, u64 size, u32 mtime)
 {
     char dir[PATHLEN];
     const char *name;
@@ -2035,7 +2387,8 @@ static void note_new_file(const char *dst, u64 size)
     if (!dd) return;
     for (old = dd->child; old; old = old->next)
         if (!old->isdir && ci_eq(old->name, name)) { node_remove(old); break; }
-    if (new_node(dd, name, 0, size)) {
+    if ((old = new_node(dd, name, 0, size)) != NULL) {
+        old->mtime = mtime;
         n_files++;
         dd->child = msort(dd->child);
         size_adjust(dd, size, 1);
@@ -2403,6 +2756,7 @@ static void op_copy(Node *n)
     long r;
     int ok;
     u64 size = n->size;
+    u32 mt = n->mtime;
 
     if (!build_path(n, src, sizeof src)) { path_too_long(n); return; }
     if (!choose_dest(n, "Kopieren", dst, sizeof dst)) return;
@@ -2414,7 +2768,7 @@ static void op_copy(Node *n)
     if (r < 0) { err_alert("Kopieren fehlgeschlagen", n->name, r); return; }
 
     strncpy(nm, n->name, sizeof nm - 1); nm[sizeof nm - 1] = 0;
-    note_new_file(dst, size);
+    note_new_file(dst, size, mt);
     snprintf(status_msg, sizeof status_msg, "Kopiert: %s", nm);
     finish_op();
 }
@@ -2425,6 +2779,7 @@ static void op_move(Node *n)
     long r;
     int ok, copied = 0;
     u64 size = n->size;
+    u32 mt = n->mtime;
 
     if (!build_path(n, src, sizeof src)) { path_too_long(n); return; }
     if (!choose_dest(n, "Verschieben", dst, sizeof dst)) return;
@@ -2445,7 +2800,7 @@ static void op_move(Node *n)
     if (r < 0) { err_alert("Verschieben fehlgeschlagen", nm, r); return; }
 
     if (copied != 2) node_remove(n);
-    note_new_file(dst, size);
+    note_new_file(dst, size, mt);
     if (copied == 2)
         snprintf(status_msg, sizeof status_msg, "Kopiert, Quelle nicht gel" OE "scht: %s", nm);
     else
@@ -2478,6 +2833,7 @@ static void file_popup(Node *n, short mx, short my)
     static char *items[3] = { "  Kopieren...  ", "  Verschieben...  ", "  L" OE "schen  " };
     int r;
 
+    if (n->flags & NF_FREE) return;                 /* not a real file */
     busy = 1;
     popup_x = mx; popup_y = my;
     select_node(n);
@@ -2520,35 +2876,46 @@ static void build_menu(int scrw)
     static char i_open[]  = "  " OEC "ffnen...         ^O  ";
     static char i_pref[]  = "  Einstellungen...  ^E  ";
     static char i_quit[]  = "  Beenden           ^Q  ";
-    static char v[11][40], sep1[40], sep2[40], sep3[40], sep4[40];
-    static const char *vl[11][2] = {
-        { "Farbmodus", "^C" }, { "Aktualisieren", "^R" }, { NULL, NULL },
+    static char v[NV][48], sep1[48], sep2[48], sep3[48];
+    static const char *vl[NV][2] = {
+        { "Farbmodus", "^C" }, { "Nach Alter f" AE "rben", "A" },
+        { "Freien Speicher zeigen", "" }, { "Filter...", "F" }, { "Farben...", "" },
+        { NULL, NULL },
+        { "Aktualisieren", "^R" },
+        { NULL, NULL },
         { "Hineinzoomen", "Return" }, { "Eine Ebene hoch", "Backspace" },
         { "Zur" UE "ck", "Undo" }, { "Vor", "Shift+Undo" }, { "Ganz nach oben", "Home" },
-        { NULL, NULL }, { "Gr" OE "\236te Dateien", "^G" }, { "Baumansicht", "^B" } };
+        { NULL, NULL },
+        { "Gr" OE "\236te Dateien", "^G" }, { "Baumansicht", "^B" } };
     int barh = ch + 3;
     int l0 = (int)strlen(t0), l1 = (int)strlen(t1), l2 = (int)strlen(t2);
     int w0 = (int)strlen(i_info);
     int w1 = (int)strlen(i_pref);
-    int w2 = 31;
+    int w2 = 0, ml = 0, mk = 0;
     int tx0 = 0, tx1 = l0 * cw, tx2 = (l0 + l1) * cw;
-    int base = cw, nv = 11;
+    int base = cw;
     int i;
 
+    for (i = 0; i < NV; i++)
+        if (vl[i][0]) {
+            if ((int)strlen(vl[i][0]) > ml) ml = (int)strlen(vl[i][0]);
+            if ((int)strlen(vl[i][1]) > mk) mk = (int)strlen(vl[i][1]);
+        }
+    w2 = 2 + ml + 2 + mk + 2;
     for (i = 0; i < w1; i++) sep1[i] = sep2[i] = '-';
     sep1[w1] = sep2[w1] = 0;
-    for (i = 0; i < w2; i++) sep3[i] = sep4[i] = '-';
-    sep3[w2] = sep4[w2] = 0;
-    for (i = 0; i < nv; i++)
+    for (i = 0; i < w2; i++) sep3[i] = '-';
+    sep3[w2] = 0;
+    for (i = 0; i < NV; i++)
         if (vl[i][0]) mitem(v[i], vl[i][0], vl[i][1], w2);
 
-    obj(0, -1, 1, 6, G_IBOX, OF_NONE, 0, 0L, NULL, 0, 0, scrw, barh + nv * ch);
+    obj(0, -1, 1, 6, G_IBOX, OF_NONE, 0, 0L, NULL, 0, 0, scrw, barh + NV * ch);
     obj(1, 6, 2, 2, G_BOX, OF_NONE, 0, 0x00001100L, NULL, 0, 0, scrw, barh);
     obj(2, 1, 3, 5, G_IBOX, OF_NONE, 0, 0L, NULL, base, 0, (l0 + l1 + l2) * cw, barh);
     obj(3, 4, -1, -1, G_TITLE, OF_NONE, 0, 0L, t0, tx0, 0, l0 * cw, barh);
     obj(4, 5, -1, -1, G_TITLE, OF_NONE, 0, 0L, t1, tx1, 0, l1 * cw, barh);
     obj(5, 2, -1, -1, G_TITLE, OF_NONE, 0, 0L, t2, tx2, 0, l2 * cw, barh);
-    obj(6, 0, 7, 15, G_IBOX, OF_NONE, 0, 0L, NULL, 0, barh, scrw, nv * ch);
+    obj(6, 0, 7, 15, G_IBOX, OF_NONE, 0, 0L, NULL, 0, barh, scrw, NV * ch);
 
     obj(7, 9, 8, 8, G_BOX, OF_NONE, 0, 0x00FF1100L, NULL, base + tx0, 0, w0 * cw, ch);
     obj(M_INFO, 7, -1, -1, G_STRING, OF_NONE, 0, 0L, i_info, 0, 0, w0 * cw, ch);
@@ -2560,16 +2927,14 @@ static void build_menu(int scrw)
     obj(13, 14, -1, -1, G_STRING, OF_NONE, OS_DISABLED, 0L, sep2, 0, 3 * ch, w1 * cw, ch);
     obj(M_QUIT, 9, -1, -1, G_STRING, OF_NONE, 0, 0L, i_quit, 0, 4 * ch, w1 * cw, ch);
 
-    /* Ansicht: objects 16..26, separators at 18 and 24 */
-    obj(15, 6, 16, 16 + nv - 1, G_BOX, OF_NONE, 0, 0x00FF1100L, NULL, base + tx2, 0, w2 * cw, nv * ch);
-    for (i = 0; i < nv; i++) {
-        int o = 16 + i, last = (i == nv - 1);
+    obj(15, 6, VM(0), VM(NV - 1), G_BOX, OF_NONE, 0, 0x00FF1100L, NULL, base + tx2, 0, w2 * cw, NV * ch);
+    for (i = 0; i < NV; i++) {
+        int o = VM(i), last = (i == NV - 1);
         if (vl[i][0])
             obj(o, last ? 15 : o + 1, -1, -1, G_STRING, last ? OF_LASTOB : OF_NONE, 0, 0L,
                 v[i], 0, i * ch, w2 * cw, ch);
         else
-            obj(o, o + 1, -1, -1, G_STRING, OF_NONE, OS_DISABLED, 0L, i == 2 ? sep3 : sep4,
-                0, i * ch, w2 * cw, ch);
+            obj(o, o + 1, -1, -1, G_STRING, OF_NONE, OS_DISABLED, 0L, sep3, 0, i * ch, w2 * cw, ch);
     }
 
     if (!cushion_ok) menutree[M_COLOR].ob_state |= OS_DISABLED;
@@ -2781,6 +3146,14 @@ static void __CDECL mi_view(WINDOW *win, int index, int ttl, void *data)
     case M_HOME: view_home(); break;
     case M_TOP:  open_list(LW_TOP); break;
     case M_TREE: open_list(LW_TREE); break;
+    case M_AGE:  toggle_age(); break;
+    case M_FREE: toggle_free(); break;
+    case M_COLORS: colors_window(); break;
+    case M_FILTER: {
+        short x, y, d;
+        graf_mkstate(&x, &y, &d, &d);
+        filter_menu(x, y);
+        break; }
     }
 }
 
@@ -2894,6 +3267,8 @@ static void __CDECL on_key(WINDOW *win, short buff[8])
     case '+': set_min_px(+1); break;
     case '-': set_min_px(-1); break;
     case 'G': show_dirs = !show_dirs; relayout_redraw(); break;
+    case 'A': toggle_age(); break;
+    case 'F': if (!scanning && root) { short x, y, d; graf_mkstate(&x, &y, &d, &d); filter_menu(x, y); } break;
     case '\r': case '\n': zoom_in(); break;
     case 0x08: zoom_out(); break;
     case 0x1B: if (scanning) { scan_aborted = 1; finish_scan(); } break;
@@ -2980,12 +3355,16 @@ int main(int argc, char **argv)
     ObjcAttachMenuFunc(mainwin, M_COLOR,   mi_color,   NULL);
     ObjcAttachMenuFunc(mainwin, M_REFRESH, mi_refresh, NULL);
     {
-        static const int vm[] = { M_ZIN, M_ZOUT, M_BACK, M_FWD, M_HOME, M_TOP, M_TREE };
+        static const int vm[] = { M_ZIN, M_ZOUT, M_BACK, M_FWD, M_HOME, M_TOP, M_TREE,
+                                  M_AGE, M_FREE, M_FILTER, M_COLORS };
         int i;
         for (i = 0; i < (int)(sizeof vm / sizeof vm[0]); i++)
             ObjcAttachMenuFunc(mainwin, vm[i], mi_view, NULL);
     }
     MenuIcheck(mainwin, M_COLOR, cushions_on);
+    MenuIcheck(mainwin, M_AGE, age_mode);
+    MenuIcheck(mainwin, M_FREE, show_free);
+    today_days = (u32)dos_days((u32)(Tgetdate() & 0xFFFF));
 
     update_title();
     update_info();

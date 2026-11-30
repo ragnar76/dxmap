@@ -17,7 +17,10 @@ und *Map*.
 ## Funktionen
 
 - Treemap im Fenster, größenveränderbar, mit Menü in der Fensterzeile
-- Farben nach Dateityp (Programme, Archive, Bilder, Musik, Texte, Quelltexte …)
+- Farben nach Dateityp (Programme, Archive, Bilder, Musik, Texte, Quelltexte …), die
+  Farbe jedes Typs frei wählbar; alternativ Färben nach Alter der Dateien
+- Filter: nur einen Dateityp farbig zeigen, alles andere hell
+- Freier Speicher des Laufwerks als eigene, schraffierte Kachel
 - Kissen-Schattierung ab 256 Farben, flache Farben bei 16 Farben, Muster in
   Monochrom und 4 Farben
 - Lange Dateinamen unter MiNT und MagiC
@@ -105,6 +108,8 @@ wird danach ohne neuen Scan angepasst.
 | **Strg+B** | Fenster *Baumansicht* |
 | **Strg+C** / **C** | Kissen-Schattierung ein/aus |
 | **G** | Ordnerränder ein/aus |
+| **A** | nach Alter färben ein/aus |
+| **F** | Filter: Popup mit den Dateitypen an der Mausposition |
 | **+** / **−** | Mindestgröße der Kacheln erhöhen/verringern |
 | **T** | Zeitmessung in der Statusleiste ein/aus |
 | **D** | Fenster mit der Aufschlüsselung der Scan-Zeit (genauer, wenn **T** vor dem Scan an war) |
@@ -115,7 +120,8 @@ wird danach ohne neuen Scan angepasst.
 
 - **DxMap → Info…** (^I)
 - **Datei → Öffnen…** (^O), **Einstellungen…** (^E), **Beenden** (^Q)
-- **Ansicht → Farbmodus** (^C, Kissen-Schattierung mit Häkchen), **Aktualisieren** (^R),
+- **Ansicht → Farbmodus** (^C, Kissen-Schattierung mit Häkchen), **Nach Alter färben** (A),
+  **Freien Speicher zeigen**, **Filter…** (F), **Farben…**, **Aktualisieren** (^R),
   **Hineinzoomen**, **Eine Ebene hoch**, **Zurück**, **Vor**, **Ganz nach oben**,
   **Größte Dateien** (^G), **Baumansicht** (^B)
 
@@ -133,6 +139,28 @@ Ordner auf und zu, ein Klick auf einen Ordner zoomt die Treemap dorthin, ein Kli
 eine Datei zoomt in ihren Ordner und wählt sie. Umgekehrt folgt der Baum der Auswahl in
 der Treemap. Beide Fenster lassen sich scrollen, in der Größe ändern und bleiben neben
 dem Hauptfenster offen; die Tastenkürzel funktionieren auch dort.
+
+### Farben, Alter, Filter und freier Speicher
+
+**Farben…** öffnet ein Fenster mit den zwölf Dateitypen (Programme, Archive/Disk-Images,
+Konfiguration, Bilder, Musik/Klang, Video/Animation, Texte/Dokumente, Quelltexte,
+System/Treiber/Fonts, Daten, Temporär/Backup, ohne Endung). Für jeden Typ wählt eine
+Popup-Liste eine von zwölf Farben (Grau, Rot, Orange, Gelb, Gelbgrün, Grün, Türkis, Cyan,
+Himmelblau, Blau, Violett, Magenta). **Standard** stellt die Voreinstellung wieder her,
+**Sichern** übernimmt und speichert in `DXMAP.INF`. Dateien mit unbekannter Endung
+behalten ihre aus dem Namen berechnete Farbe.
+
+**Nach Alter färben** (A) färbt nach dem Änderungsdatum: Rot bis 1 Woche, Orange bis
+1 Monat, Gelb bis 6 Monate, Gelbgrün bis 1 Jahr, Grün bis 2 Jahre, Cyan bis 5 Jahre,
+Blau älter, Grau ohne Datum.
+
+**Filter…** (F) zeigt nur einen Dateityp (oder *Unbekannte Endung*) farbig; alles
+andere wird hell gezeichnet. Die Statusleiste meldet Anzahl und Gesamtgröße der
+gefilterten Dateien. *Alle anzeigen* hebt den Filter auf.
+
+**Freien Speicher zeigen:** Wird ein ganzes Laufwerk gescannt (z. B. `C:\`), erscheint
+der freie Platz als schraffierte Kachel. Der Titel zeigt dann belegten und freien
+Platz. Für `U:\` unter MiNT und für einzelne Ordner entfällt die Kachel.
 
 ### Einstellungen
 
@@ -153,6 +181,12 @@ dirs=1
 cushions=1
 hidden=1
 minpx=2
+agecolor=0
+free=1
+color0=0
+color1=1
+...
+color11=11
 ```
 
 ### Titel-, Pfad- und Statusleiste
