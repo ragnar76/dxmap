@@ -189,8 +189,8 @@ Blau älter, Grau ohne Datum.
 andere wird hell gezeichnet. Die Statusleiste meldet Anzahl und Gesamtgröße der
 gefilterten Dateien. *Alle anzeigen* hebt den Filter auf.
 
-**Freien Speicher zeigen:** Wird ein ganzes Laufwerk gescannt (z. B. `C:\`), erscheint
-der freie Platz als schraffierte Kachel. Der Titel zeigt dann belegten und freien
+**Freien Speicher zeigen** (standardmäßig aus): Wird ein ganzes Laufwerk gescannt
+(z. B. `C:\`), erscheint der freie Platz als schraffierte Kachel. Der Titel zeigt dann belegten und freien
 Platz. Für `U:\` unter MiNT und für einzelne Ordner entfällt die Kachel.
 
 ### Ordner neu einlesen, Suchen, Exportieren
@@ -237,7 +237,7 @@ cushions=1
 hidden=1
 minpx=2
 agecolor=0
-free=1
+free=0
 lang=0
 exclude=U:\PROC;U:\KERN;U:\DEV
 win=40,60,560,300

@@ -152,7 +152,7 @@ static short pen_hi[NCOL], pen_lo[NCOL], pen_top[NCOL];
 /* file type categories = hue values from the extension table, 12 = unknown extension */
 #define NCAT     13
 static int   cat_color[NNAMED] = { 0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11 };
-static int   age_mode, show_free = 1, filter_cat = -1;
+static int   age_mode, show_free = 0, filter_cat = -1;
 static Node *free_node;
 static u32   today_days;
 
@@ -162,6 +162,7 @@ static char  title[PATHLEN + 64], scan_root[PATHLEN], status_msg[PATHLEN];
 static char  status_l[PATHLEN + 64], status_r[96];
 static int   busy, use_mint;
 #define BAR_H  (ch + 6)
+#define MENU_H (ch + 4)                 /* own menu bar: title row (ch + 3) + line */
 
 #define M_INFO     8
 #define DM(i)      (10 + (i))          /* entries of the "Datei" drop-down */
@@ -205,6 +206,13 @@ static const char *col_name_en[NNAMED] = {
     "Cyan", "Sky blue", "Blue", "Violet", "Magenta" };
 #define cat_name  (lang_en ? cat_name_en : cat_name_de)
 #define col_name  (lang_en ? col_name_en : col_name_de)
+
+static OBJECT menutree[];
+static void menu_check(int item, int on)
+{
+    if (on) menutree[item].ob_state |= OS_CHECKED;
+    else    menutree[item].ob_state &= ~OS_CHECKED;
+}
 
 static void fmt_size(u64 s, char *buf)
 {
@@ -734,9 +742,9 @@ static void relayout(void)
     layout_pending = 0;
     if (!mainwin) return;
     WindGet(mainwin, WF_WORKXYWH, &work.g_x, &work.g_y, &work.g_w, &work.g_h);
-    if (view_root && work.g_h > 2 * BAR_H)               /* path bar on top, status at bottom */
-        layout_dir(view_root, work.g_x, (short)(work.g_y + BAR_H), work.g_w,
-                   (short)(work.g_h - 2 * BAR_H));
+    if (view_root && work.g_h > MENU_H + 2 * BAR_H)      /* menu + path bar on top, status at bottom */
+        layout_dir(view_root, work.g_x, (short)(work.g_y + MENU_H + BAR_H), work.g_w,
+                   (short)(work.g_h - MENU_H - 2 * BAR_H));
     t_layout = clock() - t0;
     t_draw = 0;
 }
@@ -781,7 +789,7 @@ static void bar_rect(GRECT *g)
 static void pathbar_rect(GRECT *g)
 {
     g->g_x = work.g_x; g->g_w = work.g_w;
-    g->g_h = BAR_H;    g->g_y = work.g_y;
+    g->g_h = BAR_H;    g->g_y = work.g_y + MENU_H;
 }
 
 /* Path bar: "C:\GAMES > DEMOS > XY", every part clickable. If it does not fit, parts
@@ -1218,6 +1226,33 @@ static void draw_bar(const short *clip)
     vswr_mode(vh, MD_REPLACE);
 }
 
+/* ---------------------------------------------------------------------------------
+ * Own menu bar. WinDom's window menu (frm_menu) redraws the whole drop-down box twice
+ * whenever the mouse moves to another entry - with 16 entries and TOS 4's VDI that
+ * flickers badly - and restores the background with vro_cpyfm, which left stripes under
+ * XaAES/ARAnyM. So DxMap draws the bar itself at the top of the work area, tracks the
+ * mouse itself, redraws only the two entries that change, and gets the background back
+ * through normal redraws (own window directly, others via form_dial(FMD_FINISH)).
+ * ------------------------------------------------------------------------------- */
+static void menu_place(void)
+{
+    menutree[0].ob_x = work.g_x; menutree[0].ob_y = work.g_y;
+    menutree[0].ob_width = work.g_w; menutree[1].ob_width = work.g_w;
+}
+
+static void draw_menubar(const short *clip)
+{
+    short pxy[4];
+    if (clip[1] > work.g_y + MENU_H - 1 || clip[3] < work.g_y) return;
+    menu_place();
+    objc_draw(menutree, 1, 2, clip[0], clip[1], clip[2] - clip[0] + 1, clip[3] - clip[1] + 1);
+    vsl_color(vh, 1);
+    vsl_type(vh, 1);
+    pxy[0] = work.g_x; pxy[2] = work.g_x + work.g_w - 1;
+    pxy[1] = pxy[3] = work.g_y + MENU_H - 1;
+    v_pline(vh, 2, pxy);
+}
+
 /* dashed outline around the folder that contains the selected file (not for the folder
  * that fills the whole view) */
 static void draw_outline(const Node *dir)
@@ -1283,15 +1318,15 @@ static void __CDECL evnt_draw(WINDOW *win, short buff[8])
         if (scanning || layout_pending)
             ;
         else if (view_root)
-            v_gtext(vh, work.g_x + cw, work.g_y + BAR_H + 2 * ch, L("(leer)", "(empty)"));
+            v_gtext(vh, work.g_x + cw, work.g_y + MENU_H + BAR_H + 2 * ch, L("(leer)", "(empty)"));
         else
-            v_gtext(vh, work.g_x + cw, work.g_y + BAR_H + 2 * ch,
+            v_gtext(vh, work.g_x + cw, work.g_y + MENU_H + BAR_H + 2 * ch,
                     L("Datei > " "\231" "ffnen: Laufwerk oder Ordner w" "\204" "hlen",
                       "File > Open: choose a drive or folder"));
     }
 
     if (cushions_on) vsf_interior(vh, FIS_SOLID);
-    if (pxy[1] >= work.g_y + work.g_h - BAR_H || pxy[3] < work.g_y + BAR_H)
+    if (pxy[1] >= work.g_y + work.g_h - BAR_H || pxy[3] < work.g_y + MENU_H + BAR_H)
         i = ncells;                                      /* only a bar: skip the cells */
     else i = 0;
     for (; i < ncells; i++) {
@@ -1306,6 +1341,7 @@ static void __CDECL evnt_draw(WINDOW *win, short buff[8])
 
     draw_outline(sel ? sel->parent : NULL);
     draw_pathbar(pxy);
+    draw_menubar(pxy);
     draw_bar(pxy);
     vs_clip(vh, 0, pxy);
     t_draw += clock() - t0;
@@ -1925,7 +1961,7 @@ static void toggle_free(void)
     if (scanning) return;
     show_free = !show_free;
     if (show_free) free_add(); else free_remove();
-    MenuIcheck(mainwin, M_FREE, show_free);
+    menu_check(M_FREE, show_free);
     update_title(); relayout_redraw(); update_info();
     lists_refresh();
 }
@@ -1935,7 +1971,7 @@ static void toggle_age(void)
 {
     age_mode = !age_mode;
     today_days = (u32)dos_days((u32)(Tgetdate() & 0xFFFF));
-    MenuIcheck(mainwin, M_AGE, age_mode);
+    menu_check(M_AGE, age_mode);
     snprintf(status_msg, sizeof status_msg, "%s", age_mode
              ? L("Farbe nach Alter: Rot bis 1 Woche, Orange 1 Monat, Gelb 6 Mon., Gelbgr" UE "n 1 Jahr, "
                  "Gr" UE "n 2 J., Cyan 5 J., Blau " AE "lter, Grau ohne Datum",
@@ -2366,7 +2402,7 @@ static void toggle_colors(void)
 {
     if (!cushion_ok) return;
     cushions_on = !cushions_on;
-    MenuIcheck(mainwin, M_COLOR, cushions_on);
+    menu_check(M_COLOR, cushions_on);
     redraw_all();
 }
 
@@ -2503,7 +2539,7 @@ static void apply_settings(void)
     }
     if (recolor) {
         cushions_on = t_cush;
-        MenuIcheck(mainwin, M_COLOR, cushions_on);
+        menu_check(M_COLOR, cushions_on);
     }
     if (relay) relayout_redraw();
     else if (recolor) redraw_all();
@@ -3708,21 +3744,6 @@ static void build_menu(int scrw)
     if (!cushion_ok) menutree[M_COLOR].ob_state |= OS_DISABLED;
 }
 
-/* After a menu entry: un-hilight the title and redraw the WHOLE menu row (plus a few
- * pixels below) via the message queue. WinDom's frm_menu restores the drop-down
- * background with a 10 pixel margin that reaches into the menu row (saved while the
- * title was inverted), and MenuTnormal() only redraws the exact title rectangle, so
- * remnants could stay (3D AES draw titles slightly larger). */
-static void menu_done(WINDOW *win, int ttl)
-{
-    short x, y, w, h;
-    /* WindSetPtr(WF_MENU) works on a COPY of menutree (ObjcDup), so the state has to be
-     * cleared in win->menu.root, not in menutree[] */
-    if (ttl > 0 && win->menu.root) win->menu.root[ttl].ob_state &= ~OS_SELECTED;
-    wind_get(win->handle, WF_WORKXYWH, &x, &y, &w, &h);     /* AES work area incl. menu */
-    ApplWrite(_AESapid, WM_REDRAW, win->handle, x, y, w, menutree[1].ob_height + 4);
-}
-
 /* ---------------------------------------------------------------------------------
  * Text windows (Info, scan details): a WinDom form in its own window instead of a
  * modal alert, so under MiNT/MagiC the rest of the system keeps running. Lines are
@@ -3860,98 +3881,139 @@ static void show_scan_details(void)
     text_window(&tw_det, 8);
 }
 
-/* WinDom's frm_menu draws the drop-down boxes straight onto the screen and puts the
- * saved background back with vro_cpyfm afterwards, without any WM_REDRAW. Under XaAES
- * (ARAnyM) that left a stripe of old pixels under the menu, even when a menu was only
- * opened and closed. So: the hilight hook notes that a menu was opened, and once
- * frm_menu has returned the main loop sends a WM_REDRAW for everything a drop-down
- * (plus WinDom's 10 pixel margin) can have covered. */
-static int menu_used;
-
-static void __CDECL menu_hilight(APPvar *ap, WINDOW *win, int title, int item)
+/* ---- own menu loop ---------------------------------------------------------------- */
+static int menu_box_of(int title)
 {
-    menu_used = 1;
+    return title == 3 ? 7 : title == 4 ? 9 : ABOX;
 }
 
-static void redraw_menu_area(WINDOW *win)
+static void menu_obj_rect(int ob, int margin, GRECT *g)
 {
-    static const int boxes[] = { 7, 9, ABOX };
-    short x, y, w, h;
-    int i, hmax = 0;
-    for (i = 0; i < 3; i++)
-        if (menutree[boxes[i]].ob_height > hmax) hmax = menutree[boxes[i]].ob_height;
-    wind_get(win->handle, WF_WORKXYWH, &x, &y, &w, &h);       /* AES work area incl. menu */
-    h = menutree[1].ob_height + 1 + hmax + 10 + 4;            /* bar, line, box, margin, frame */
-    ApplWrite(_AESapid, WM_REDRAW, win->handle, x, y, w, h);
+    short x, y;
+    objc_offset(menutree, ob, &x, &y);
+    g->g_x = x - margin; g->g_y = y - margin;
+    g->g_w = menutree[ob].ob_width + 2 * margin; g->g_h = menutree[ob].ob_height + 2 * margin;
 }
 
-static void __CDECL menu_unhilight(WINDOW *win, short msg[])
+/* draw a part of the menu tree, clipped to g, with the screen locked */
+static void menu_draw(int start, int depth, const GRECT *g)
 {
-    menu_done(win, msg[3]);
+    wind_update(BEG_UPDATE);
+    graf_mouse(M_OFF, 0L);
+    objc_draw(menutree, start, depth, g->g_x, g->g_y, g->g_w, g->g_h);
+    graf_mouse(M_ON, 0L);
+    wind_update(END_UPDATE);
 }
 
-static void __CDECL mi_info(WINDOW *win, int index, int ttl, void *data)
+static int menu_is_item(int box, int ob)
 {
-    menu_done(win, ttl);
-    show_info();
+    int c;
+    for (c = menutree[box].ob_head; c != box && c >= 0; c = menutree[c].ob_next)
+        if (c == ob) return 1;
+    return 0;
 }
 
-static void __CDECL mi_open(WINDOW *win, int index, int ttl, void *data)
+static void menu_open(int title)
 {
-    menu_done(win, ttl);
-    if (!scanning) choose_folder();
+    GRECT g;
+    int box = menu_box_of(title);
+    menutree[title].ob_state |= OS_SELECTED;
+    menu_obj_rect(title, 0, &g);
+    menu_draw(1, 2, &g);
+    menu_obj_rect(box, 2, &g);
+    form_dial(FMD_START, 0, 0, 0, 0, g.g_x, g.g_y, g.g_w, g.g_h);
+    menu_draw(box, MAX_DEPTH, &g);
 }
 
-static void __CDECL mi_data(WINDOW *win, int index, int ttl, void *data)
+/* close a drop-down: title back to normal, area under the box redrawn */
+static void menu_close(int title)
 {
-    menu_done(win, ttl);
-    if (index == M_SEARCH) search_window();
-    else if (index == M_EXPORT) export_list();
+    GRECT g, w;
+    int box = menu_box_of(title);
+    menutree[title].ob_state &= ~OS_SELECTED;
+    menu_obj_rect(title, 0, &g);
+    menu_draw(1, 2, &g);
+    menu_obj_rect(box, 2, &g);
+    w = work;
+    if (g.g_x >= w.g_x && g.g_y >= w.g_y && g.g_x + g.g_w <= w.g_x + w.g_w &&
+        g.g_y + g.g_h <= w.g_y + w.g_h)
+        EvntRedrawGrect(mainwin, &g);                    /* inside our window: redraw now */
+    else
+        form_dial(FMD_FINISH, 0, 0, 0, 0, g.g_x, g.g_y, g.g_w, g.g_h);   /* AES informs all */
 }
 
-static void __CDECL mi_pref(WINDOW *win, int index, int ttl, void *data)
+/* runs while a title is open; returns the chosen entry or -1 */
+static int menu_loop(int title)
 {
-    menu_done(win, ttl);
-    settings();
-}
+    short mx, my, mb, ks, key, d, msg[8];
+    int item = -1, ev;
 
-static void __CDECL mi_quit(WINDOW *win, int index, int ttl, void *data)
-{
-    ApplWrite(_AESapid, WM_DESTROY, win->handle, 0, 0, 0, 0);
-}
-
-static void __CDECL mi_color(WINDOW *win, int index, int ttl, void *data)
-{
-    menu_done(win, ttl);
-    toggle_colors();
-}
-
-static void __CDECL mi_view(WINDOW *win, int index, int ttl, void *data)
-{
-    menu_done(win, ttl);
-    switch (index) {
-    case M_ZIN:  zoom_in(); break;
-    case M_ZOUT: zoom_out(); break;
-    case M_BACK: view_back(); break;
-    case M_FWD:  view_forward(); break;
-    case M_HOME: view_home(); break;
-    case M_TOP:  open_list(LW_TOP); break;
-    case M_TREE: open_list(LW_TREE); break;
-    case M_AGE:  toggle_age(); break;
-    case M_FREE: toggle_free(); break;
-    case M_COLORS: colors_window(); break;
-    case M_FILTER: {
-        short x, y, d;
-        graf_mkstate(&x, &y, &d, &d);
-        filter_menu(x, y);
-        break; }
+    wind_update(BEG_MCTRL);
+    menu_place();
+    menu_open(title);
+    do graf_mkstate(&mx, &my, &mb, &ks); while (mb);     /* the click that opened it */
+    for (;;) {
+        int ob, box = menu_box_of(title), nitem;
+        ev = evnt_multi(MU_BUTTON | MU_KEYBD | MU_TIMER, 1, 1, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+                        msg, 30L, &mx, &my, &mb, &ks, &key, &d);
+        if (ev & MU_KEYBD) { if (item >= 0) menutree[item].ob_state &= ~OS_SELECTED; item = -1; break; }
+        ob = objc_find(menutree, 0, MAX_DEPTH, mx, my);
+        if (ob >= 3 && ob <= 5 && ob != title && !(menutree[ob].ob_state & OS_DISABLED)) {
+            if (item >= 0) menutree[item].ob_state &= ~OS_SELECTED;
+            item = -1;
+            menu_close(title);
+            title = ob;
+            menu_open(title);
+            continue;
+        }
+        nitem = (ob >= 0 && menu_is_item(box, ob) && !(menutree[ob].ob_state & OS_DISABLED)) ? ob : -1;
+        if (nitem != item) {                             /* only the two entries change */
+            GRECT g;
+            if (item >= 0) {
+                menutree[item].ob_state &= ~OS_SELECTED;
+                menu_obj_rect(item, 0, &g);
+                menu_draw(box, MAX_DEPTH, &g);
+            }
+            if (nitem >= 0) {
+                menutree[nitem].ob_state |= OS_SELECTED;
+                menu_obj_rect(nitem, 0, &g);
+                menu_draw(box, MAX_DEPTH, &g);
+            }
+            item = nitem;
+        }
+        if (ev & MU_BUTTON) break;                       /* click: entry or outside = cancel */
     }
+    if (item >= 0) menutree[item].ob_state &= ~OS_SELECTED;
+    menu_close(title);
+    do graf_mkstate(&mx, &my, &mb, &ks); while (mb);
+    wind_update(END_MCTRL);
+    return item;
 }
 
-static void __CDECL mi_refresh(WINDOW *win, int index, int ttl, void *data)
+static void menu_exec(int item)
 {
-    menu_done(win, ttl);
-    refresh();
+    short x, y, d;
+    switch (item) {
+    case M_INFO:    show_info(); break;
+    case M_OPEN:    if (!scanning) choose_folder(); break;
+    case M_SEARCH:  search_window(); break;
+    case M_EXPORT:  export_list(); break;
+    case M_PREF:    settings(); break;
+    case M_QUIT:    ApplWrite(_AESapid, WM_DESTROY, mainwin->handle, 0, 0, 0, 0); break;
+    case M_COLOR:   toggle_colors(); break;
+    case M_AGE:     toggle_age(); break;
+    case M_FREE:    toggle_free(); break;
+    case M_FILTER:  graf_mkstate(&x, &y, &d, &d); filter_menu(x, y); break;
+    case M_COLORS:  colors_window(); break;
+    case M_REFRESH: refresh(); break;
+    case M_ZIN:     zoom_in(); break;
+    case M_ZOUT:    zoom_out(); break;
+    case M_BACK:    view_back(); break;
+    case M_FWD:     view_forward(); break;
+    case M_HOME:    view_home(); break;
+    case M_TOP:     open_list(LW_TOP); break;
+    case M_TREE:    open_list(LW_TREE); break;
+    }
 }
 
 static void __CDECL on_geom(WINDOW *win, short buff[8])
@@ -4079,8 +4141,19 @@ static void __CDECL on_click(WINDOW *win, short buff[8])
     short my = buff[4] ? buff[4] : evnt.my;
     short mb = buff[5] ? buff[5] : evnt.mbut;
     long i;
+    if (my >= work.g_y && my < work.g_y + MENU_H) {         /* own menu bar */
+        int t;
+        if (mb & 2) return;
+        menu_place();
+        t = objc_find(menutree, 2, 1, mx, my);
+        if (t >= 3 && t <= 5 && !(menutree[t].ob_state & OS_DISABLED)) {
+            int it = menu_loop(t);
+            if (it >= 0) menu_exec(it);
+        }
+        return;
+    }
     if (scanning) return;
-    if (my >= work.g_y && my < work.g_y + BAR_H) {          /* path bar */
+    if (my >= work.g_y + MENU_H && my < work.g_y + MENU_H + BAR_H) {   /* path bar */
         Node *v = pathbar_hit(mx);
         if (v && !(mb & 2)) set_view(v, 1);
         return;
@@ -4156,26 +4229,9 @@ int main(int argc, char **argv)
     EvntAttach(NULL, AP_DRAGDROP, on_dragdrop);
     EvntAttach(mainwin, AP_DRAGDROP, on_dragdrop);
 
-    WindSetPtr(mainwin, WF_MENU, menutree, menu_unhilight);
-    WindSetPtr(mainwin, WF_HILIGHT, (void *)menu_hilight, NULL);
-    ObjcAttachMenuFunc(mainwin, M_INFO,    mi_info,    NULL);
-    ObjcAttachMenuFunc(mainwin, M_OPEN,    mi_open,    NULL);
-    ObjcAttachMenuFunc(mainwin, M_PREF,    mi_pref,    NULL);
-    ObjcAttachMenuFunc(mainwin, M_SEARCH,  mi_data,    NULL);
-    ObjcAttachMenuFunc(mainwin, M_EXPORT,  mi_data,    NULL);
-    ObjcAttachMenuFunc(mainwin, M_QUIT,    mi_quit,    NULL);
-    ObjcAttachMenuFunc(mainwin, M_COLOR,   mi_color,   NULL);
-    ObjcAttachMenuFunc(mainwin, M_REFRESH, mi_refresh, NULL);
-    {
-        static const int vm[] = { M_ZIN, M_ZOUT, M_BACK, M_FWD, M_HOME, M_TOP, M_TREE,
-                                  M_AGE, M_FREE, M_FILTER, M_COLORS };
-        int i;
-        for (i = 0; i < (int)(sizeof vm / sizeof vm[0]); i++)
-            ObjcAttachMenuFunc(mainwin, vm[i], mi_view, NULL);
-    }
-    MenuIcheck(mainwin, M_COLOR, cushions_on);
-    MenuIcheck(mainwin, M_AGE, age_mode);
-    MenuIcheck(mainwin, M_FREE, show_free);
+    menu_check(M_COLOR, cushions_on);
+    menu_check(M_AGE, age_mode);
+    menu_check(M_FREE, show_free);
     today_days = (u32)dos_days((u32)(Tgetdate() & 0xFFFF));
 
     update_title();
@@ -4202,10 +4258,6 @@ int main(int argc, char **argv)
         evnt.bclick = 258; evnt.bmask = 3; evnt.bstate = 0;
         evnt.timer = scanning ? 0 : 100;          /* pending display/layout: wake up in 100 ms */
         EvntWindom(flags);
-        if (menu_used && !endprog) {             /* a drop-down was open: repair under it */
-            menu_used = 0;
-            redraw_menu_area(mainwin);
-        }
         if (layout_pending && (clock_t)(clock() - resize_t) >= RESIZE_DELAY) {
             relayout_redraw();
             update_info();
