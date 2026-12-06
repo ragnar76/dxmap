@@ -21,7 +21,7 @@
 static short pen_hi[NCOL], pen_lo[NCOL], pen_top[NCOL];
 /* own status bar at the bottom of the work area (the AES info line sits under the title,
  * above the menu; Atari programs usually show their status at the bottom) */
-static char  status_l[PATHLEN + 64], status_r[96];
+static char  status_l[PATHLEN + 64], status_l2[PATHLEN + 64], status_r[96];
 
 /* Path bar: "C:\GAMES > DEMOS > XY", every part clickable. If it does not fit, parts
  * after the first are replaced by "...". pathbar_layout() is used for drawing and for
@@ -85,7 +85,7 @@ void relayout_redraw(void)
 static void bar_rect(GRECT *g)
 {
     g->g_x = work.g_x; g->g_w = work.g_w;
-    g->g_h = BAR_H;    g->g_y = work.g_y + work.g_h - BAR_H;
+    g->g_h = STATUS_H; g->g_y = work.g_y + work.g_h - STATUS_H;
 }
 
 static void pathbar_rect(GRECT *g)
@@ -512,6 +512,7 @@ static void draw_bar(const short *clip)
     if (rl > maxc) rl = 0;                              /* window too narrow: drop the timing */
     room = maxc - (rl ? rl + 2 : 0);
     bar_text((short)(b.g_x + cw / 2), (short)(b.g_y + 3), status_l, room);
+    bar_text((short)(b.g_x + cw / 2), (short)(b.g_y + 5 + ch), status_l2, maxc);
     if (rl)
         v_gtext(vh, (short)(b.g_x + b.g_w - cw / 2 - rl * cw), (short)(b.g_y + 3), status_r);
     vst_alignment(vh, 0, 0, &d, &d);
@@ -620,7 +621,7 @@ void __CDECL evnt_draw(WINDOW *win, short buff[8])
     }
 
     if (cushions_on) vsf_interior(vh, FIS_SOLID);
-    if (pxy[1] >= work.g_y + work.g_h - BAR_H || pxy[3] < work.g_y + MENU_H + BAR_H)
+    if (pxy[1] >= work.g_y + work.g_h - STATUS_H || pxy[3] < work.g_y + MENU_H + BAR_H)
         i = ncells;                                      /* only a bar: skip the cells */
     else i = 0;
     for (; i < ncells; i++) {
@@ -670,36 +671,71 @@ void update_title(void)
     if (mainwin) WindSetStr(mainwin, WF_NAME, title);
 }
 
+/* the two status lines for an entry, like gdmap: line 1 = the folder (or file) directly
+ * in the current view that contains it, line 2 = the entry with its path from there */
+static void node_lines(const Node *n, char *l1, char *l2, size_t cap)
+{
+    char sz[40], path[PATHLEN], tpath[PATHLEN];
+    const Node *top = n;
+
+    if (n->flags & NF_FREE) {
+        fmt_size(n->size, sz);
+        snprintf(l1, cap, L("%9s  Freier Speicher auf %s (%lu %%)", "%9s  Free space on %s (%lu %%)"),
+                 sz, root->name, (unsigned long)(root->size ? n->size * 100 / root->size : 0));
+        l2[0] = 0;
+        return;
+    }
+    if (n == view_root || !is_under(n, view_root)) {  /* not inside the view: full path */
+        fmt_size(n->size, sz);
+        build_path(n, path, sizeof path);
+        snprintf(l1, cap, "%9s  %s", sz, path);
+        l2[0] = 0;
+        return;
+    }
+    while (top->parent != view_root) top = top->parent;
+    fmt_size(top->size, sz);
+    snprintf(l1, cap, "%9s  %s%s", sz, top->name, top->isdir && top != n ? "\\" : "");
+    if (!build_path(n, path, sizeof path)) { snprintf(l2, cap, "%9s  %s", "", n->name); return; }
+    if (top == n) {                                 /* directly in the view: full path */
+        snprintf(l2, cap, "%9s  %s", "", path);
+        return;
+    }
+    fmt_size(n->size, sz);
+    if (build_path(top, tpath, sizeof tpath) && strlen(path) > strlen(tpath))
+        snprintf(l2, cap, "%9s  %s", sz, path + strlen(tpath) + 1);
+    else
+        snprintf(l2, cap, "%9s  %s", sz, path);
+}
+
 void update_info(void)
 {
     char path[PATHLEN], sz[40];
     char *out = status_l;
     size_t cap = sizeof status_l;
+    const Node *n = hover ? hover : sel;            /* entry under the mouse, else selection */
 
+    status_l2[0] = 0;
     if (scanning)
         snprintf(out, cap, L("Scanne: %lu Dateien, %lu Ordner   (Esc = Abbruch)",
                              "Scanning: %lu files, %lu folders   (Esc = cancel)"),
                  n_files, n_dirs);
-    else if (status_msg[0])
+    else if (status_msg[0]) {
         snprintf(out, cap, "%s", status_msg);
-    else if (sel && (sel->flags & NF_FREE)) {
-        fmt_size(sel->size, sz);
-        snprintf(out, cap, L("Freier Speicher auf %s   %s (%lu %%)", "Free space on %s   %s (%lu %%)"),
-                 root->name, sz,
-                 (unsigned long)(root->size ? sel->size * 100 / root->size : 0));
-    } else if (sel) {
-        build_path(sel, path, sizeof path);
-        fmt_size(sel->size, sz);
-        snprintf(out, cap, "%s   %s", path, sz);
-    } else if (oom)                                 /* only until something is selected */
-        snprintf(out, cap, "%s", L("Speicher voll - Ergebnis unvollst" AE "ndig",
-                                   "Out of memory - result incomplete"));
-    else if (view_root)
+        if (n && !(n->flags & NF_FREE) && build_path(n, path, sizeof path)) {
+            fmt_size(n->size, sz);
+            snprintf(status_l2, sizeof status_l2, "%9s  %s", sz, path);
+        }
+    } else if (n)
+        node_lines(n, out, status_l2, cap);
+    else if (view_root) {
         snprintf(out, cap, L("%lu Dateien, %lu Ordner   (Scan %lu.%lu s%s)",
                              "%lu files, %lu folders   (scan %lu.%lu s%s)"), n_files, n_dirs,
                  (unsigned long)(scan_ticks / 200), (unsigned long)(scan_ticks % 200 / 20),
                  scan_aborted ? L(", abgebrochen - unvollst" AE "ndig", ", cancelled - incomplete") : "");
-    else
+        if (oom)
+            snprintf(status_l2, sizeof status_l2, "%s", L("Speicher voll - Ergebnis unvollst" AE "ndig",
+                                                          "Out of memory - result incomplete"));
+    } else
         snprintf(out, cap, "%s", L("Kein Ordner gew" AE "hlt", "No folder chosen"));
 
     /* timing (key T) goes to the right part, so the file name stays visible */

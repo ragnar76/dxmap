@@ -44,6 +44,7 @@ void select_node(Node *n)
     Node *old = sel;
     status_msg[0] = 0;
     sel = n;
+    hover = NULL;                        /* show the selection until the mouse moves on */
     redraw_node(old);
     redraw_node(n);
     if ((old ? old->parent : NULL) != (n ? n->parent : NULL)) {

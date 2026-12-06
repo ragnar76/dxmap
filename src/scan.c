@@ -412,6 +412,7 @@ void start_scan(const char *p)
     if (len == 0) { buf[0] = 'A' + (char)Dgetdrv(); buf[1] = ':'; buf[2] = 0; }
 
     root = view_root = sel = todo = NULL;           /* drop the old tree in one go */
+    hover_reset();
     ncells = 0; nframes = 0;                        /* cells point into the pool */
     nback = nfwd = 0;
     free_node = NULL;

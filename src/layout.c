@@ -157,9 +157,10 @@ void relayout(void)
     layout_pending = 0;
     if (!mainwin) return;
     WindGet(mainwin, WF_WORKXYWH, &work.g_x, &work.g_y, &work.g_w, &work.g_h);
-    if (view_root && work.g_h > MENU_H + 2 * BAR_H)      /* menu + path bar on top, status at bottom */
+    hover_reset();                                        /* cells are rebuilt */
+    if (view_root && work.g_h > MENU_H + BAR_H + STATUS_H) /* menu + path bar on top, status at bottom */
         layout_dir(view_root, work.g_x, (short)(work.g_y + MENU_H + BAR_H), work.g_w,
-                   (short)(work.g_h - MENU_H - 2 * BAR_H));
+                   (short)(work.g_h - MENU_H - BAR_H - STATUS_H));
     t_layout = clock() - t0;
     t_draw = 0;
 }

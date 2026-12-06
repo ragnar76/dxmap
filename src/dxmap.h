@@ -71,6 +71,7 @@ typedef struct { short x, y, w, h; Node *n; } Cell;
 extern WINDOW *mainwin;
 extern short vh, cw, ch;
 extern Node *root, *view_root, *sel, *todo;
+extern Node *hover;                     /* entry under the mouse (status bar), or NULL */
 
 /* view history (Undo / Shift+Undo) */
 #define HIST 32
@@ -132,7 +133,8 @@ extern Node *free_node;
 extern u32 today_days;
 extern char title[PATHLEN + 96], scan_root[PATHLEN], status_msg[PATHLEN];
 extern int busy, use_mint;
-#define BAR_H  (ch + 6)
+#define BAR_H  (ch + 6)                 /* path bar under the menu */
+#define STATUS_H (2 * ch + 8)           /* status bar at the bottom: two lines */
 #define MENU_H (ch + 4)                 /* own menu bar: title row (ch + 3) + line */
 
 #define M_INFO     8
@@ -235,6 +237,7 @@ extern TextWin tw_info, tw_det;
 /* ---- functions ---- */
 
 /* main.c */
+void hover_reset(void);
 void __CDECL on_key(WINDOW *win, short buff[8]);
 
 /* scan.c */

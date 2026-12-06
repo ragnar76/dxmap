@@ -23,6 +23,7 @@ long _stksize = 32768L;
 WINDOW *mainwin;
 short vh, cw, ch;
 Node *root, *view_root, *sel, *todo;
+Node *hover;
 Node *hist_back[HIST], *hist_fwd[HIST];
 int   nback, nfwd;
 
@@ -214,6 +215,89 @@ void __CDECL on_key(WINDOW *win, short buff[8])
     }
 }
 
+/* ---- entry under the mouse for the status bar ---------------------------------------
+ * GEM has no plain "mouse moved" event, so the loop waits for MU_M1 = the mouse leaving a
+ * rectangle: the cell under the mouse (one event when it moves to the next cell), the
+ * map area from outside (enter), or else the pixel under the mouse. Finding the cell is
+ * a run through all cells, so it happens at most every 40 ms. */
+static long    hover_cell = -1;          /* index of hover in cells[] */
+static int     hover_pending;            /* moved on, check again when the timer fires */
+static clock_t hover_t;
+static short   hover_mx, hover_my;       /* mouse position of the last check */
+
+void hover_reset(void)
+{
+    hover = NULL;
+    hover_cell = -1;
+    hover_pending = 0;
+}
+
+static void map_rect(GRECT *g)
+{
+    g->g_x = work.g_x;
+    g->g_y = work.g_y + MENU_H + BAR_H;
+    g->g_w = work.g_w;
+    g->g_h = work.g_h - MENU_H - BAR_H - STATUS_H;
+}
+
+static int in_rect(short x, short y, short w, short h, short mx, short my)
+{
+    return mx >= x && mx < x + w && my >= y && my < y + h;
+}
+
+static void hover_check(void)
+{
+    short mb, ks;
+    Node *n = NULL;
+    long i;
+
+    hover_pending = 0;
+    hover_t = clock();
+    graf_mkstate(&hover_mx, &hover_my, &mb, &ks);
+    if (!scanning && !busy && !layout_pending && mainwin && !(mainwin->status & WS_ICONIFY) &&
+        wind_find(hover_mx, hover_my) == mainwin->handle) {
+        const Cell *c = (hover_cell >= 0 && hover_cell < ncells) ? &cells[hover_cell] : NULL;
+        if (c && in_rect(c->x, c->y, c->w, c->h, hover_mx, hover_my)) n = c->n;
+        else {
+            hover_cell = -1;
+            for (i = 0; i < ncells; i++) {
+                c = &cells[i];
+                if (in_rect(c->x, c->y, c->w, c->h, hover_mx, hover_my)) { hover_cell = i; n = c->n; break; }
+            }
+        }
+    } else
+        hover_cell = -1;
+    if (n != hover) {
+        hover = n;
+        update_info();
+    }
+}
+
+static void __CDECL on_motion(WINDOW *win, short buff[8])
+{
+    if ((clock_t)(clock() - hover_t) >= 8) hover_check();
+    else hover_pending = 1;
+}
+
+/* sets the M1 rectangle for the next event; 0 = no mouse tracking now */
+static int hover_m1(void)
+{
+    GRECT m;
+    if (hover_pending || scanning || !ncells || !mainwin || (mainwin->status & WS_ICONIFY)) return 0;
+    map_rect(&m);
+    evnt.m1_flag = 1;                                    /* leave ... */
+    if (hover_cell >= 0 && hover_cell < ncells) {        /* ... the cell under the mouse */
+        const Cell *c = &cells[hover_cell];
+        evnt.m1_x = c->x; evnt.m1_y = c->y; evnt.m1_w = c->w; evnt.m1_h = c->h;
+    } else if (!in_rect(m.g_x, m.g_y, m.g_w, m.g_h, hover_mx, hover_my)) {
+        evnt.m1_flag = 0;                                /* enter the map area */
+        evnt.m1_x = m.g_x; evnt.m1_y = m.g_y; evnt.m1_w = m.g_w; evnt.m1_h = m.g_h;
+    } else {                                             /* ... the pixel (gap, covered) */
+        evnt.m1_x = hover_mx; evnt.m1_y = hover_my; evnt.m1_w = evnt.m1_h = 1;
+    }
+    return 1;
+}
+
 static void __CDECL on_click(WINDOW *win, short buff[8])
 {
     short mx = buff[3] ? buff[3] : evnt.mx;
@@ -314,6 +398,7 @@ int main(int argc, char **argv)
     EvntAdd(mainwin, WM_DESTROY,   on_destroy, EV_TOP);
     EvntAttach(mainwin, WM_XKEYBD,  on_key);
     EvntAttach(mainwin, WM_XBUTTON, on_click);
+    EvntAttach(mainwin, WM_XM1, on_motion);
     EvntAttach(NULL, WM_XTIMER, on_timer);
     EvntAttach(NULL, AP_TERM,   on_apterm);
     EvntAttach(NULL, VA_START,  on_vastart);
@@ -345,10 +430,12 @@ int main(int argc, char **argv)
     while (!endprog) {
         int pending = show_timing && !scanning && t_draw != t_draw_shown;
         int flags = MU_MESAG | MU_KEYBD | MU_BUTTON |
-                    ((scanning || pending || layout_pending) ? MU_TIMER : 0);
+                    ((scanning || pending || layout_pending || hover_pending) ? MU_TIMER : 0);
+        if (hover_m1()) flags |= MU_M1;
         evnt.bclick = 258; evnt.bmask = 3; evnt.bstate = 0;
-        evnt.timer = scanning ? 0 : 100;          /* pending display/layout: wake up in 100 ms */
+        evnt.timer = scanning ? 0 : hover_pending ? 40 : 100;   /* pending display/layout */
         EvntWindom(flags);
+        if (hover_pending && (clock_t)(clock() - hover_t) >= 8) hover_check();
         if (layout_pending && (clock_t)(clock() - resize_t) >= RESIZE_DELAY) {
             relayout_redraw();
             update_info();
