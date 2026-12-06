@@ -1,5 +1,7 @@
 # DxMap
 
+*English version: [README.en.md](README.en.md)*
+
 **Treemap der Plattenbelegung für Atari ST/STE/TT/Falcon, Milan, Hades und FireBee**
 
 DxMap zeigt, wo auf einem Laufwerk oder in einem Ordner der Platz bleibt. Jede Datei
@@ -17,7 +19,7 @@ und *Map*.
 
 ## Funktionen
 
-- Treemap im Fenster, größenveränderbar, mit Menü in der Fensterzeile
+- Treemap im Fenster, größenveränderbar, mit eigener Menüzeile
 - Farben nach Dateityp (Programme, Archive, Bilder, Musik, Texte, Quelltexte …), die
   Farbe jedes Typs frei wählbar; alternativ Färben nach Alter der Dateien
 - Filter: nur einen Dateityp farbig zeigen, alles andere hell
@@ -49,7 +51,7 @@ und *Map*.
 |---|---|
 | Betriebssystem | TOS, EmuTOS, MiNT/FreeMiNT, MagiC |
 | AES | jedes GEM-AES; mit Multitasking-AES (XaAES, MagiC, N.AES) im Fenster neben anderen Programmen |
-| CPU | `DXMAP.PRG`: jeder 68000 aufwärts · `DXMAP020.PRG`: 68020–68060 · `DXMAPCF.PRG`: ColdFire (FireBee) |
+| CPU | 68000 aufwärts, eigene Fassungen für 68020–68060 und für ColdFire (FireBee) – siehe *Herunterladen* |
 | Farben | ab 2 Farben; Kissen-Schattierung ab 256 Farben |
 | Speicher | pro Datei etwa 32 Byte plus Namenslänge; ein Scan mit 60 000 Dateien braucht grob 3 MB |
 
@@ -253,7 +255,7 @@ color11=11
 
 ### Titel-, Pfad- und Statusleiste
 
-Oben im Fenster steht die Pfadleiste, z. B. `C:\ > GAMES > DEMOS`. Jeder Teil ist
+Oben im Fenster, unter der Menüzeile, steht die Pfadleiste, z. B. `C:\ > GAMES > DEMOS`. Jeder Teil ist
 anklickbar; ist der Pfad zu lang, werden mittlere Teile durch `...` ersetzt.
 
 Der Fenstertitel zeigt den angezeigten Ordner mit Gesamtgröße sowie die Zahl der
@@ -277,7 +279,8 @@ Fertige Programme gibt es unter
 | `dxmap-<version>-coldfire.zip` | ColdFire V4e (FireBee) |
 
 Jedes Archiv enthält einen Ordner `DXMAP` mit dem Programm `DXMAP.PRG`, dieser
-Anleitung (`README.MD`) und dem Lizenztext (`LICENSE.TXT`).
+Anleitung auf Deutsch (`LIESMICH.MD`) und Englisch (`README.MD`) sowie dem Lizenztext
+(`LICENSE.TXT`).
 
 ## Selbst bauen
 
