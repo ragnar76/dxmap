@@ -1,6 +1,6 @@
 # DxMap
 
-*English version: [README.en.md](README.en.md)*
+*English version: [docs/README.en.md](docs/README.en.md)*
 
 **Treemap der Plattenbelegung für Atari ST/STE/TT/Falcon, Milan, Hades und FireBee**
 
@@ -15,7 +15,7 @@ und *Map*.
 > **Status: Vorabversion 0.4.0 zum Testen.** Getestet unter ARAnyM mit XaAES,
 > MagiC-on-Linux und Hatari (TOS 1.04 und Falcon mit TOS 4.04). Neu in 0.4.0 und noch
 > ungetestet: Ordner kopieren, verschieben und löschen, Ikonifizieren und Dateien ab 4 GB.
-> Echte Hardware fehlt noch (siehe [`todo.md`](todo.md)). Rückmeldungen sind willkommen.
+> Echte Hardware fehlt noch (siehe [`docs/todo.md`](docs/todo.md)). Rückmeldungen sind willkommen.
 
 ## Funktionen
 
@@ -301,13 +301,33 @@ Benötigt wird die m68k-atari-mint-Cross-Toolchain mit
 - LDG (`libldg`)
 
 ```sh
-make            # baut dxmap.prg, dxmap020.prg und dxmapcf.prg
+make            # baut build/dxmap.prg, build/dxmap020.prg und build/dxmapcf.prg
 make dist       # dazu die Release-Archive in dist/ (ein ZIP je Prozessor)
 make clean
 ```
 
-Der gesamte Quelltext steckt in `dxmap.c`; das Menü und das Einstellungsfenster sind
-im Code aufgebaut, eine RSC-Datei gibt es nicht.
+Die Objektdateien landen je Prozessor in `build/68000`, `build/020` und `build/cf`;
+`make` übersetzt nur geänderte Dateien neu. Das Menü und alle Fenster sind im Code
+aufgebaut, eine RSC-Datei gibt es nicht. Der Quelltext liegt in `src/`:
+
+| Datei | Inhalt |
+|---|---|
+| `dxmap.h` | gemeinsame Typen, Makros, Variablen und Funktionen |
+| `main.c` | Start, Ereignisschleife, Tastatur und Maus, Fenstergeometrie |
+| `scan.c` | Baumknoten, Speicherpool, Ordner lesen, (Neu-)Scan |
+| `layout.c` | Squarified-Treemap: Kacheln und Ordnerrahmen |
+| `draw.c` | Farben, Kissen, Fenster zeichnen, Pfadleiste, Statusleiste, Titel |
+| `menu.c` | eigene Menüzeile im Fenster |
+| `view.c` | Zoom und Verlauf, Auswahl, Suche, Filter, Altersfarben, freier Speicher |
+| `lists.c` | Listenfenster (größte Dateien, Baumansicht) und Export |
+| `settings.c` | Sprache, Einstellungs- und Farbfenster, DXMAP.INF |
+| `fileops.c` | Datei- und Ordneroperationen: Popups, Ziel, Kopieren, Verschieben, Löschen |
+| `desktop.c` | AV-Protokoll, VA_START, Drag & Drop |
+| `textwin.c` | Textfenster (Info, Scan-Details) |
+| `util.c` | kleine Helfer: Größen, Pfade, Namen, Meldungen |
+
+Weitere Ordner: `docs/` (englische Anleitung, offene Punkte), `build/` und `dist/`
+(Bauergebnisse, nicht im Repository).
 
 ## Copyright und Lizenz
 

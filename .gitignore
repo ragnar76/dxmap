@@ -1,7 +1,15 @@
-# Build-Ergebnisse (per make erzeugbar)
-*.prg
-*.o
+# Build-Ergebnisse (per make erzeugbar): build/<cpu>/*.o, build/*.prg, dist/*.zip
+build/
 dist/
+*.o
+*.prg
+
+# Persönliche Einstellungen zum Testen
+*.inf
+*.INF
 
 # Referenzmaterial: Fremd-Quelltexte und große PDFs (~130 MB), atariprofibuch ist ein eigenes Repo
-docs/
+ref/
+
+# Alte Fassungen (stehen auch in der Git-Historie)
+backups/

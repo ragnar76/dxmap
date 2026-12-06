@@ -1,6 +1,6 @@
 # DxMap
 
-*Deutsche Fassung: [README.md](README.md)*
+*Deutsche Fassung: [README.md](../README.md)*
 
 **Treemap of disk usage for the Atari ST/STE/TT/Falcon, Milan, Hades and FireBee**
 
@@ -299,13 +299,33 @@ You need the m68k-atari-mint cross toolchain with
 - LDG (`libldg`)
 
 ```sh
-make            # builds dxmap.prg, dxmap020.prg and dxmapcf.prg
+make            # builds build/dxmap.prg, build/dxmap020.prg and build/dxmapcf.prg
 make dist       # plus the release archives in dist/ (one ZIP per CPU)
 make clean
 ```
 
-The whole source is in `dxmap.c`; the menu and all dialogs are built in code, there is
-no RSC file.
+Object files go to `build/68000`, `build/020` and `build/cf`, one folder per CPU;
+`make` recompiles only changed files. The menu and all windows are built in code, there
+is no RSC file. The source is in `src/`:
+
+| File | Contents |
+|---|---|
+| `dxmap.h` | shared types, macros, variables and functions |
+| `main.c` | start, event loop, keyboard and mouse, window geometry |
+| `scan.c` | tree nodes, memory pool, reading folders, (re-)scanning |
+| `layout.c` | squarified treemap: cells and folder frames |
+| `draw.c` | colours, cushions, drawing the window, path bar, status bar, title |
+| `menu.c` | own menu bar inside the window |
+| `view.c` | zoom and history, selection, search, filter, colour by age, free space |
+| `lists.c` | list windows (largest files, tree view) and export |
+| `settings.c` | language, settings and colour windows, DXMAP.INF |
+| `fileops.c` | file and folder operations: popups, destination, copy, move, delete |
+| `desktop.c` | AV protocol, VA_START, drag & drop |
+| `textwin.c` | text windows (info, scan details) |
+| `util.c` | small helpers: sizes, paths, names, alerts |
+
+Other folders: `docs/` (this manual, open items), `build/` and `dist/` (build results,
+not in the repository).
 
 ## Copyright and licence
 
