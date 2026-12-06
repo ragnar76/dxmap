@@ -37,7 +37,7 @@ und *Map*.
 - Ausschlussliste für Ordner, die nie gescannt werden (z. B. `U:\PROC` unter MiNT)
 - Suche nach Dateinamen mit Markierung der Treffer in der Treemap
 - Export der aktuellen Ansicht als Liste (Textdatei, Semikolon-getrennt)
-- Statusleiste mit Pfad und Größe der gewählten Datei
+- Zweizeilige Statusleiste mit Ordner, Pfad und Größe der Datei unter der Maus
 - Ikonifizieren (AES 4.1) mit kleinem Treemap-Symbol
 - Richtige Größen auch für Dateien ab 4 GB (MiNT mit ext2 oder hostfs, über `Fstat64`)
 - Einstellungsfenster, Einstellungen dauerhaft in `DXMAP.INF`
@@ -271,10 +271,20 @@ Der Fenstertitel zeigt den angezeigten Ordner mit Gesamtgröße sowie die Zahl d
 Dateien und Ordner darin, z. B. `DxMap: C:\GAMES  (12.3 MB, 8459 Dateien, 1009 Ordner)`.
 Nach dem Hineinzoomen gelten die Angaben für den gezoomten Ordner.
 
-Unten im Fenster stehen während des Scans die Zahl der Dateien und Ordner, danach
-Pfad und Größe der gewählten Datei, das Ergebnis der letzten Dateioperation oder die
-Scan-Dauer. Mit **T** kommen rechts die Messwerte für Scan, Sortieren, Layout und
-Zeichnen sowie die Zahl der Kacheln dazu.
+Die Statusleiste unten im Fenster ist zweizeilig. Sie zeigt die Datei bzw. den
+Ordner unter der Maus, sonst die Auswahl (wie bei GdMap):
+
+```
+  12.3 MB  DEMOS\
+ 504.6 KB  ATARI\SCREENS\INTRO.PI1
+```
+
+Oben steht der Ordner direkt in der aktuellen Ansicht, der den Eintrag enthält, unten
+der Eintrag selbst mit seinem Pfad ab diesem Ordner, jeweils mit Größe. Während des
+Scans steht oben die Zahl der Dateien und Ordner; Meldungen (Ergebnis einer
+Dateioperation, Mindestgröße …) erscheinen oben, der Eintrag dann unten mit vollem Pfad.
+Ohne Auswahl zeigt sie die Scan-Dauer. Mit **T** kommen rechts oben die Messwerte für
+Scan, Sortieren, Layout und Zeichnen sowie die Zahl der Kacheln dazu.
 
 ## Herunterladen
 

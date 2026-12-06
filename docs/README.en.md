@@ -37,7 +37,7 @@ The name comes from `Dxreaddir()`, the MiNT call DxMap uses to read directories,
 - Exclusion list for folders that are never scanned (e.g. `U:\PROC` under MiNT)
 - Search by file name, hits are marked in the treemap
 - Export of the current view as a list (text file, semicolon separated)
-- Status bar with path and size of the selected file
+- Two-line status bar with folder, path and size of the file under the mouse
 - Iconify (AES 4.1) with a small treemap icon
 - Correct sizes for files of 4 GB and more (MiNT with ext2 or hostfs, via `Fstat64`)
 - Settings window, settings stored in `DXMAP.INF`
@@ -270,10 +270,20 @@ The window title shows the displayed folder with its total size and the number o
 and folders in it, e.g. `DxMap: C:\GAMES  (12.3 MB, 8459 files, 1009 folders)`. After
 zooming in, the numbers refer to the zoomed folder.
 
-At the bottom of the window the status bar shows the number of files and folders during
-the scan, afterwards the path and size of the selected file, the result of the last file
-operation or the scan time. With **T** the timings for scan, sort, layout and drawing
-plus the number of tiles are added on the right.
+The status bar at the bottom of the window has two lines. It shows the file or folder
+under the mouse, otherwise the selection (as in GdMap):
+
+```
+  12.3 MB  DEMOS\
+ 504.6 KB  ATARI\SCREENS\INTRO.PI1
+```
+
+The upper line is the folder directly in the current view that contains the entry, the
+lower line the entry itself with its path from that folder, each with its size. During
+the scan the upper line shows the number of files and folders; messages (result of a
+file operation, minimum size …) appear in the upper line, the entry then below with its
+full path. Without a selection it shows the scan time. With **T** the timings for scan,
+sort, layout and drawing plus the number of tiles are added at the top right.
 
 ## Download
 
