@@ -216,9 +216,12 @@ für Dateien. Die Datei lässt sich in jede Tabellenkalkulation laden.
 - **Ordnerränder anzeigen** – Ordner bekommen einen 1-Pixel-Rahmen
 - **Kissen-Schattierung (Farbmodus)** – nur ab 256 Farben wählbar
 - **Mindestgröße** – Popup-Liste 1 bis 16 Pixel (1 = jede Datei einzeln)
-- **Sprache** – *Automatisch* (nach dem `_AKP`-Cookie: Deutsch bei deutscher oder
-  Schweizer Sprachkennung, sonst Englisch; ohne Cookie Deutsch), *Deutsch* oder
-  *English*; gilt nach einem Neustart von DxMap
+- **Sprache** – *Automatisch*, *Deutsch* oder *English*; wirkt sofort nach *OK* bzw.
+  *Sichern*. *Automatisch* richtet sich nach dem `_AKP`-Cookie, auf TOS ohne Cookie
+  (1.x–3.x) nach der Länderkennung im TOS-Header: Deutsch bei deutscher oder
+  Schweizer Kennung, sonst Englisch. Beim Umschalten werden Menü, Titel und
+  Statusleiste neu aufgebaut; offene Fenster wie *Farben* oder *Info* schließen sich
+  und erscheinen beim nächsten Öffnen in der neuen Sprache
 - **Versteckte Dateien mitzählen** – gilt ab dem nächsten Scan
 - **Nicht scannen** – Ausschlussliste, durch `;` getrennt. Ein Eintrag mit `:` oder
   `\` ist ein vollständiger Pfad (`U:\PROC`), sonst ein Ordnername, der überall

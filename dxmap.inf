@@ -1,0 +1,22 @@
+; DxMap settings
+dirs=1
+cushions=1
+hidden=1
+minpx=2
+agecolor=0
+free=0
+lang=2
+exclude=U:\PROC;U:\KERN;U:\DEV
+color0=0
+color1=1
+color2=2
+color3=3
+color4=4
+color5=5
+color6=6
+color7=7
+color8=8
+color9=9
+color10=10
+color11=11
+win=320,194,1280,702

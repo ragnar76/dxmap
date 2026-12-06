@@ -23,6 +23,7 @@
 #include <mint/mintbind.h>
 #include <mint/ostruct.h>
 #include <mint/cookie.h>
+#include <mint/sysvars.h>
 #include <windom.h>
 
 #ifndef __CDECL
@@ -42,6 +43,27 @@ long _stksize = 32768L;
  * lang_en is decided once at start (menus and windows are built from it) */
 static int lang_cfg, lang_en;
 #define L(de, en)   (lang_en ? (en) : (de))
+
+/* country code from the TOS header (os_conf >> 1), for TOS without _AKP cookie (1.x-3.x).
+ * Runs in supervisor mode: _sysbase is in protected low memory. */
+static long tos_country(void)
+{
+    OSHEADER *h = *(OSHEADER **)_sysbase;
+    if (h && h->os_beg) h = h->os_beg;
+    return h ? (long)(h->os_conf >> 1) : -1;
+}
+
+/* 1 = English. Automatic: _AKP language, else TOS country; German for FRG (1) and
+ * Swiss German (8), English for everything else */
+static int lang_decide(void)
+{
+    long akp, c;
+    if (lang_cfg == 1) return 0;
+    if (lang_cfg == 2) return 1;
+    if (Getcookie(0x5F414B50L /* _AKP */, &akp) == C_FOUND) c = (akp >> 8) & 0xFF;
+    else c = Supexec(tos_country);
+    return !(c == 1 || c == 8);
+}
 #define APPVERSION  "0.2.0"
 
 typedef unsigned long long u64;
@@ -1899,6 +1921,13 @@ static void __CDECL lw_destroy(WINDOW *win, short buff[8])
 
 static void __CDECL on_key(WINDOW *win, short buff[8]);
 
+static void lw_set_title(int kind)
+{
+    ListWin *l = &lwin[kind];
+    strcpy(l->name, kind == LW_TOP ? L(" Gr" OE "\236te Dateien ", " Largest files ")
+                                   : L(" Baumansicht ", " Tree view "));
+}
+
 static void open_list(int kind)
 {
     ListWin *l = &lwin[kind];
@@ -1908,8 +1937,7 @@ static void open_list(int kind)
     w = WindCreate(NAME | CLOSER | MOVER | SIZER | FULLER | UPARROW | DNARROW | VSLIDE,
                    app.x, app.y, app.w, app.h);
     if (!w) return;
-    strcpy(l->name, kind == LW_TOP ? L(" Gr" OE "\236te Dateien ", " Largest files ")
-                                   : L(" Baumansicht ", " Tree view "));
+    lw_set_title(kind);
     WindSetStr(w, WF_NAME, l->name);
     EvntAttach(w, WM_REDRAW,  lw_draw);
     EvntAttach(w, WM_XBUTTON, lw_click);
@@ -2470,7 +2498,7 @@ static void build_settings(void)
     const char *l_dirs = L("Ordnerr" AE "nder anzeigen", "Show folder borders");
     const char *l_cush = L("Kissen-Schattierung (Farbmodus)", "Cushion shading (colour mode)");
     const char *l_min  = L("Mindestgr" OE "\236e:", "Minimum size:");
-    const char *l_lang = L("Sprache (nach Neustart):", "Language (after restart):");
+    const char *l_lang = L("Sprache:", "Language:");
     const char *l_hid  = L("Versteckte Dateien mitz" AE "hlen", "Count hidden files");
     const char *note   = L("(gilt beim n" AE "chsten Scan)", "(applies to the next scan)");
     const char *l_excl = L("Nicht scannen (Ordner/Pfade, ; trennt):", "Do not scan (folders/paths, ; separated):");
@@ -2521,9 +2549,12 @@ static void settings_to_tree(void)
     strncpy(t_excl, excl_str, 36); t_excl[36] = 0;
 }
 
-static void apply_settings(void)
+static void lang_switch(void);
+
+/* returns 1 if the language changed (the caller closes the settings window) */
+static int apply_settings(void)
 {
-    int relay = (t_dirs != show_dirs) || (t_min != min_px);
+    int relay = (t_dirs != show_dirs) || (t_min != min_px), newlang;
     int recolor = cushion_ok && (t_cush != cushions_on);
 
     show_dirs   = t_dirs;
@@ -2543,6 +2574,9 @@ static void apply_settings(void)
     }
     if (relay) relayout_redraw();
     else if (recolor) redraw_all();
+    newlang = lang_decide();
+    if (newlang != lang_en) { lang_en = newlang; lang_switch(); return 1; }
+    return 0;
 }
 
 /* DXMAP.INF: plain "key=value" lines, next to the program (start directory) */
@@ -2698,18 +2732,19 @@ static void __CDECL set_lang_popup(WINDOW *win, int index, int mode, void *data)
 
 static void __CDECL set_button(WINDOW *win, int index, int mode, void *data)
 {
+    int newlang;
     ObjcChange(OC_FORM, win, index, OS_NORMAL, TRUE);
     if (index == S_CANCEL) { close_settings(win); return; }
-    apply_settings();
+    newlang = apply_settings();
     if (index == S_SAVE) {
         if (save_settings())
             snprintf(status_msg, sizeof status_msg, "%s", L("Einstellungen gesichert", "Settings saved"));
         else
             snprintf(status_msg, sizeof status_msg, L("Konnte %s nicht schreiben", "Could not write %s"), inf_path);
         update_info();
-        return;                                           /* Sichern keeps the window open */
+        if (!newlang) return;                             /* Sichern keeps the window open ... */
     }
-    close_settings(win);
+    close_settings(win);                                  /* ... unless it is in the old language */
 }
 
 static void __CDECL setwin_destroy(WINDOW *win, short buff[8])
@@ -3881,6 +3916,34 @@ static void show_scan_details(void)
     text_window(&tw_det, 8);
 }
 
+/* language changed while running: rebuild the menu, close windows that were built in
+ * the old language (they come back in the new one when opened again), rename list
+ * windows and the free-space tile, redraw everything */
+static void lang_switch(void)
+{
+    int k;
+    build_menu(app.w);
+    menu_check(M_COLOR, cushions_on);
+    menu_check(M_AGE, age_mode);
+    menu_check(M_FREE, show_free);
+    if (colwin)      ApplWrite(_AESapid, WM_DESTROY, colwin->handle, 0, 0, 0, 0);
+    if (findwin)     ApplWrite(_AESapid, WM_DESTROY, findwin->handle, 0, 0, 0, 0);
+    if (tw_info.win) ApplWrite(_AESapid, WM_DESTROY, tw_info.win->handle, 0, 0, 0, 0);
+    if (tw_det.win)  ApplWrite(_AESapid, WM_DESTROY, tw_det.win->handle, 0, 0, 0, 0);
+    for (k = 0; k < 2; k++)
+        if (lwin[k].win) {
+            lw_set_title(k);
+            WindSetStr(lwin[k].win, WF_NAME, lwin[k].name);
+            lw_redraw(&lwin[k]);
+        }
+    if (free_node) free_node->name = (char *)L("<Freier Speicher>", "<Free space>");
+    snprintf(status_msg, sizeof status_msg, "%s", L("Sprache: Deutsch", "Language: English"));
+    update_title();
+    update_info();
+    post_full_redraw();
+}
+
+
 /* ---- own menu loop ---------------------------------------------------------------- */
 static int menu_box_of(int title)
 {
@@ -4205,13 +4268,7 @@ int main(int argc, char **argv)
         snprintf(inf_path, sizeof inf_path, "%c:%s\\DXMAP.INF", 'A' + (int)Dgetdrv(), d);
         load_settings();
     }
-    {                                               /* language: setting or _AKP cookie */
-        long akp;
-        if (lang_cfg == 1) lang_en = 0;
-        else if (lang_cfg == 2) lang_en = 1;
-        else lang_en = Getcookie(0x5F414B50L /* _AKP */, &akp) == C_FOUND &&
-                       ((akp >> 8) & 0xFF) != 1 /* FRG */ && ((akp >> 8) & 0xFF) != 8 /* SWG */;
-    }
+    lang_en = lang_decide();                        /* setting, _AKP cookie or TOS header */
     build_menu(app.w);
 
     EvntAdd(mainwin, WM_REDRAW,    evnt_draw,  EV_BOT);
