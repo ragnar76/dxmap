@@ -116,6 +116,8 @@ static Node *partial;                   /* folder being re-read (partial scan) *
 static short win_pos[4];                /* main window x, y, w, h from DXMAP.INF (0 = none) */
 static int   main_closed;
 static u64   partial_old;
+static int   keep_msg;                  /* finish_scan: keep status_msg of a folder operation */
+static Node *rescan_next;               /* second folder to re-read after the current one */
 static int   scanning, endprog, oom, cells_full, want_open;
 static u32   n_files, n_dirs, scan_steps;
 static clock_t scan_t0, scan_ticks;             /* scan start / duration, 200 Hz ticks */
@@ -1500,6 +1502,8 @@ static void start_scan(const char *p)
     update_title(); update_info(); redraw_all();
 }
 
+static void rescan_dir(Node *d);
+
 static void finish_scan(void)
 {
     scan_ticks = clock() - scan_t0;
@@ -1519,14 +1523,27 @@ static void finish_scan(void)
         t_sort = clock() - t0;
         count_tree(root, &f, &d);
         n_files = f; n_dirs = d;
-        snprintf(status_msg, sizeof status_msg, L("Neu eingelesen: %s%s", "Re-read: %s%s"), p->name,
-                 scan_aborted ? L(" (abgebrochen)", " (cancelled)") : "");
+        if (!keep_msg)
+            snprintf(status_msg, sizeof status_msg, L("Neu eingelesen: %s%s", "Re-read: %s%s"), p->name,
+                     scan_aborted ? L(" (abgebrochen)", " (cancelled)") : "");
         partial = NULL;
     } else if (root) {
         clock_t t0 = clock();
         finish_dir(root);
         t_sort = clock() - t0;
         free_add();
+    }
+    keep_msg = 0;
+    if (rescan_next) {                      /* folder operation: the source folder too */
+        Node *nx = rescan_next;
+        char msg[sizeof status_msg];
+        rescan_next = NULL;
+        strcpy(msg, status_msg);
+        rescan_dir(nx);
+        strcpy(status_msg, msg);
+        keep_msg = 1;
+        update_info();
+        return;
     }
     update_title();
     relayout_redraw();                      /* ends with the arrow */
@@ -2895,6 +2912,14 @@ static void size_adjust(Node *d, u64 delta, int add)
     }
 }
 
+static void hist_drop(Node **st, int *n, const Node *d)    /* d and everything below it */
+{
+    int i, j;
+    for (i = j = 0; i < *n; i++)
+        if (!is_under(st[i], d)) st[j++] = st[i];
+    *n = j;
+}
+
 static void node_remove(Node *n)
 {
     Node *p = n->parent, **pp;
@@ -2903,8 +2928,17 @@ static void node_remove(Node *n)
     for (pp = &p->child; *pp; pp = &(*pp)->next)
         if (*pp == n) { *pp = n->next; break; }
     n->next = NULL;
-    if (sel == n) sel = NULL;                       /* memory stays in the pool until the next scan */
-    if (n_files) n_files--;
+    if (sel && is_under(sel, n)) sel = NULL;        /* memory stays in the pool until the next scan */
+    if (n->isdir) {
+        u32 f = 0, d = 0;
+        count_tree(n, &f, &d);
+        n_files = n_files > f ? n_files - f : 0;
+        n_dirs  = n_dirs > d + 1 ? n_dirs - d - 1 : 0;
+        if (is_under(view_root, n)) view_root = p;
+        hist_drop(hist_back, &nback, n);
+        hist_drop(hist_fwd, &nfwd, n);
+        if (rescan_next && is_under(rescan_next, n)) rescan_next = NULL;
+    } else if (n_files) n_files--;
     size_adjust(p, sz, 0);
 }
 
@@ -3416,6 +3450,360 @@ static void op_delete(Node *n)
     finish_op();
 }
 
+/* ---- folder operations: copy, move and delete whole folder trees ----------------------
+ * Every folder is listed completely first and then processed, so deleting entries never
+ * disturbs a running directory search. Symbolic links (MiNT) are never followed: they
+ * are copied like files and deleted as links. */
+typedef struct { char **v; int n, cap; } NameList;     /* entries "D<name>" or "F<name>" */
+
+static int nl_add(NameList *l, char type, const char *nm)
+{
+    size_t len = strlen(nm);
+    char *e;
+    if (l->n >= l->cap) {
+        int nc = l->cap ? l->cap * 2 : 32;
+        char **nv = (char **)realloc(l->v, nc * sizeof(char *));
+        if (!nv) return 0;
+        l->v = nv; l->cap = nc;
+    }
+    if (!(e = (char *)malloc(len + 2))) return 0;
+    e[0] = type;
+    memcpy(e + 1, nm, len + 1);
+    l->v[l->n++] = e;
+    return 1;
+}
+
+static void nl_free(NameList *l)
+{
+    int i;
+    for (i = 0; i < l->n; i++) free(l->v[i]);
+    free(l->v);
+    l->v = NULL; l->n = l->cap = 0;
+}
+
+static int is_dir(const char *path)
+{
+    if (use_mint) {
+        static XA xa;
+        if (Fxattr(0, path, &xa) == 0) return (xa.mode & XA_IFMT) == XA_IFDIR;
+    }
+    {
+        long a = Fattrib(path, 0, 0);
+        return a >= 0 && (a & 0x10);
+    }
+}
+
+/* all entries of dir (hidden ones too, no volume label); < 0 = error */
+static long list_entries(const char *dir, NameList *l)
+{
+    char base[PATHLEN];
+    size_t blen;
+
+    strncpy(base, dir, sizeof base - 8); base[sizeof base - 8] = 0;
+    blen = strlen(base);
+    if (blen == 0 || (base[blen - 1] != '\\' && base[blen - 1] != '/')) { base[blen++] = '\\'; base[blen] = 0; }
+
+    if (use_mint) {
+        static char buf[1024];
+        static XA xa;
+        long h = Dopendir(base, 0), r = 0;
+        if (h >= 0) {
+            for (;;) {
+                int k = dir_next(h, base, buf, sizeof buf, &xa);
+                if (k < 0) break;
+                if (k > 0) continue;
+                if (!nl_add(l, (xa.mode & XA_IFMT) == XA_IFDIR ? 'D' : 'F', buf + 4)) { r = -39; break; }
+            }
+            Dclosedir(h);
+            return r;
+        }
+        if (h != -32L) return h;
+        use_mint = 0;
+    }
+    {
+        char pat[PATHLEN];
+        _DTA *olddta = Fgetdta();
+        long r;
+        strcpy(pat, base); strcat(pat, "*.*");
+        Fsetdta(&scan_dta);
+        for (r = Fsfirst(pat, 0x17); r == 0; r = Fsnext()) {
+            const char *nm = scan_dta.dta_name;
+            if (is_dots(nm) || (scan_dta.dta_attribute & 0x08)) continue;
+            if (!nl_add(l, (scan_dta.dta_attribute & 0x10) ? 'D' : 'F', nm)) { Fsetdta(olddta); return -39; }
+        }
+        Fsetdta(olddta);
+        return (r == -33L || r == -49L) ? 0 : r;          /* no (more) files is fine */
+    }
+}
+
+static long fop_files;                   /* files done by the current folder operation */
+static clock_t fop_last;
+static char fop_err[PATHLEN];            /* path the first error happened at */
+
+static void fop_start(void)
+{
+    fop_files = 0; fop_err[0] = 0;
+    fop_last = clock();
+}
+
+static void fop_fail(const char *path, long r)
+{
+    if (r < 0 && r != COPY_ABORT && !fop_err[0]) {
+        strncpy(fop_err, path, sizeof fop_err - 1); fop_err[sizeof fop_err - 1] = 0;
+    }
+}
+
+/* progress in the status bar every 250 ms; returns 1 if Esc was pressed */
+static int fop_progress(int del)
+{
+    if ((clock_t)(clock() - fop_last) < 50) return 0;
+    fop_last = clock();
+    snprintf(status_msg, sizeof status_msg,
+             del ? L("L" OE "sche: %ld Dateien  (Esc = Abbruch)", "Deleting: %ld files  (Esc = cancel)")
+                 : L("Kopiere: %ld Dateien  (Esc = Abbruch)", "Copying: %ld files  (Esc = cancel)"), fop_files);
+    update_info();
+    return esc_pressed();
+}
+
+/* append "\name" to path (in place, PATHLEN buffer); 0 if too long */
+static int path_add(char *path, size_t len, const char *name)
+{
+    if (len + strlen(name) + 2 > PATHLEN) return 0;
+    path[len] = '\\';
+    strcpy(path + len + 1, name);
+    return 1;
+}
+
+static long copy_tree(char *src, char *dst)
+{
+    NameList l = { NULL, 0, 0 };
+    size_t ls = strlen(src), ld = strlen(dst);
+    long r = Dcreate(dst);
+    int i;
+
+    if (r < 0 && !is_dir(dst)) { fop_fail(dst, r); return r; }
+    r = list_entries(src, &l);
+    if (r < 0) fop_fail(src, r);
+    for (i = 0; r >= 0 && i < l.n; i++) {
+        const char *nm = l.v[i] + 1;
+        if (!path_add(src, ls, nm) || !path_add(dst, ld, nm)) { src[ls] = 0; fop_fail(src, r = -64L); break; }
+        if (l.v[i][0] == 'D') r = copy_tree(src, dst);
+        else {
+            r = copy_file(src, dst);
+            if (r == 0) fop_files++;
+            else        fop_fail(src, r);
+        }
+        src[ls] = 0; dst[ld] = 0;
+        if (r == 0 && fop_progress(0)) r = COPY_ABORT;
+    }
+    src[ls] = 0; dst[ld] = 0;
+    nl_free(&l);
+    return r;
+}
+
+static long delete_tree(char *path)
+{
+    NameList l = { NULL, 0, 0 };
+    size_t lp = strlen(path);
+    long r = list_entries(path, &l);
+    int i;
+
+    if (r < 0) fop_fail(path, r);
+    for (i = 0; r >= 0 && i < l.n; i++) {
+        if (!path_add(path, lp, l.v[i] + 1)) { fop_fail(path, r = -64L); break; }
+        if (l.v[i][0] == 'D') r = delete_tree(path);
+        else {
+            r = Fdelete(path);
+            if (r == 0) fop_files++;
+            else        fop_fail(path, r);
+        }
+        path[lp] = 0;
+        if (r == 0 && fop_progress(1)) r = COPY_ABORT;
+    }
+    path[lp] = 0;
+    nl_free(&l);
+    if (r >= 0) {
+        r = Ddelete(path);
+        if (r < 0) fop_fail(path, r);
+    }
+    return r;
+}
+
+/* is dst the folder src itself or somewhere below it? */
+static int dest_inside(const char *src, const char *dst)
+{
+    char t[PATHLEN];
+    char *cut;
+    strncpy(t, dst, sizeof t - 1); t[sizeof t - 1] = 0;
+    for (;;) {
+        if (same_file(src, t)) return 1;
+        cut = strrchr(t, '\\');
+        if (!cut || cut - t <= 2) return 0;              /* "C:\" reached */
+        *cut = 0;
+    }
+}
+
+/* 0 = cancel, 1 = new folder, 2 = merge into an existing folder */
+static int dir_dest_ok(const char *src, const char *dst)
+{
+    if (dest_inside(src, dst)) {
+        FormAlert(1, (char *)L("[1][Das Ziel liegt im|Quellordner.][ OK ]",
+                               "[1][The destination is inside|the source folder.][ OK ]"));
+        return 0;
+    }
+    if (is_dir(dst)) {
+        if (FormAlert(2, (char *)L("[2][Der Zielordner existiert.|Zusammenf" UE "hren? Gleich-|namige Dateien werden|" UE "berschrieben.][Ja|Nein]",
+                                   "[2][The folder exists.|Merge? Files with the|same name are replaced.][Yes|No]")) != 1)
+            return 0;
+        return 2;
+    }
+    if (file_exists(dst)) {
+        FormAlert(1, (char *)L("[1][Am Ziel gibt es schon|eine Datei mit dem Namen.][ OK ]",
+                               "[1][A file with this name|exists at the destination.][ OK ]"));
+        return 0;
+    }
+    return 1;
+}
+
+/* the tree node of a folder that was just created or filled on disk, or NULL */
+static Node *note_new_dir(const char *dst)
+{
+    char dir[PATHLEN];
+    char *cut;
+    Node *dd, *c;
+    strncpy(dir, dst, sizeof dir - 1); dir[sizeof dir - 1] = 0;
+    cut = strrchr(dir, '\\');
+    if (!cut) return NULL;
+    *cut = 0;
+    if (!is_dir(dst) || !(dd = find_dir(dir))) return NULL;   /* not created, or outside the tree */
+    for (c = dd->child; c; c = c->next)
+        if (c->isdir && ci_eq(c->name, cut + 1)) return c;
+    if ((c = new_node(dd, cut + 1, 1, 0)) != NULL) n_dirs++;
+    return c;
+}
+
+static void strip_slash(char *p)
+{
+    size_t len = strlen(p);
+    while (len > 3 && (p[len - 1] == '\\' || p[len - 1] == '/')) p[--len] = 0;
+}
+
+/* status text, the error alert and the re-reading after a folder operation */
+static void fop_finish(long r, const char *what, const char *nm, Node *redo1, Node *redo2,
+                       const char *ok_de, const char *ok_en)
+{
+    if (r < 0 && r != COPY_ABORT) {
+        status_msg[0] = 0;
+        err_alert(what, fop_err[0] ? fop_err : nm, r);
+    }
+    if (r == COPY_ABORT)
+        snprintf(status_msg, sizeof status_msg, L("Abgebrochen: %s (%ld Dateien erledigt)",
+                                                  "Cancelled: %s (%ld files done)"), nm, fop_files);
+    else if (r < 0)
+        snprintf(status_msg, sizeof status_msg, L("Fehler: %s (%ld Dateien erledigt)",
+                                                  "Error: %s (%ld files done)"), nm, fop_files);
+    else
+        snprintf(status_msg, sizeof status_msg, L(ok_de, ok_en), nm, fop_files);
+    if (redo2 && redo1 && is_under(redo2, redo1)) redo2 = NULL;
+    if (redo1 && redo2 && is_under(redo1, redo2)) { redo1 = redo2; redo2 = NULL; }
+    if (!redo1) { redo1 = redo2; redo2 = NULL; }
+    if (redo1) {
+        char msg[sizeof status_msg];
+        strcpy(msg, status_msg);
+        rescan_next = redo2;
+        rescan_dir(redo1);
+        strcpy(status_msg, msg);
+        keep_msg = 1;
+        update_info();
+    } else
+        finish_op();
+}
+
+static void op_copy_dir(Node *n)
+{
+    char src[PATHLEN], dst[PATHLEN], nm[300];
+    long r;
+
+    if (!n->parent) return;
+    if (!build_path(n, src, sizeof src)) { path_too_long(n); return; }
+    strip_slash(src);
+    if (!choose_dest(n, L("Kopieren", "Copy"), dst, sizeof dst)) return;
+    strip_slash(dst);
+    if (!dir_dest_ok(src, dst)) return;
+    strncpy(nm, n->name, sizeof nm - 1); nm[sizeof nm - 1] = 0;
+
+    fop_start();
+    graf_mouse(BUSYBEE, 0L);
+    r = copy_tree(src, dst);
+    graf_mouse(ARROW, 0L);
+    fop_finish(r, L("Kopieren fehlgeschlagen", "Copy failed"), nm, note_new_dir(dst), NULL,
+               "Ordner kopiert: %s (%ld Dateien)", "Folder copied: %s (%ld files)");
+}
+
+static void op_move_dir(Node *n)
+{
+    char src[PATHLEN], dst[PATHLEN], nm[300];
+    long r = -1;
+    int ok, gone = 0;
+    Node *redo_src = NULL;
+
+    if (!n->parent) return;
+    if (!build_path(n, src, sizeof src)) { path_too_long(n); return; }
+    strip_slash(src);
+    if (!choose_dest(n, L("Verschieben", "Move"), dst, sizeof dst)) return;
+    strip_slash(dst);
+    if (!(ok = dir_dest_ok(src, dst))) return;
+    strncpy(nm, n->name, sizeof nm - 1); nm[sizeof nm - 1] = 0;
+
+    fop_start();
+    graf_mouse(BUSYBEE, 0L);
+    if (ok == 1 && Frename(0, src, dst) == 0) { r = 0; gone = 1; }   /* same drive: just rename */
+    else {
+        r = copy_tree(src, dst);
+        if (r == 0) {
+            long k = fop_files;
+            r = delete_tree(src);
+            fop_files = k;
+            gone = (r == 0);
+        }
+    }
+    graf_mouse(ARROW, 0L);
+    if (gone) node_remove(n);
+    else if (r != 0 || is_dir(src)) redo_src = n;        /* partly copied or partly deleted */
+    fop_finish(r, L("Verschieben fehlgeschlagen", "Move failed"), nm, note_new_dir(dst), redo_src,
+               "Ordner verschoben: %s", "Folder moved: %s");
+}
+
+static void op_delete_dir(Node *n)
+{
+    char src[PATHLEN], b[300], t[48], sz[40], nm[300];
+    u32 f = 0, d = 0;
+    long r;
+
+    if (!n->parent) return;
+    safe_text(t, n->name, 28);
+    fmt_size(n->size, sz);
+    count_tree(n, &f, &d);
+    sprintf(b, L("[3][Ordner mit Inhalt l" OE "schen?|%s|%s, %lu Dateien|%lu Ordner][L" OE "schen|Abbruch]",
+                 "[3][Delete folder and contents?|%s|%s, %lu files|%lu folders][Delete|Cancel]"),
+            t, sz, (unsigned long)f, (unsigned long)d);
+    if (FormAlert(2, b) != 1) return;
+
+    if (!build_path(n, src, sizeof src)) { path_too_long(n); return; }
+    strip_slash(src);
+    strncpy(nm, n->name, sizeof nm - 1); nm[sizeof nm - 1] = 0;
+
+    fop_start();
+    graf_mouse(BUSYBEE, 0L);
+    r = delete_tree(src);
+    graf_mouse(ARROW, 0L);
+    if (r == 0) {
+        node_remove(n);
+        fop_finish(r, "", nm, NULL, NULL, "Ordner gel" OE "scht: %s (%ld Dateien)", "Folder deleted: %s (%ld files)");
+    } else
+        fop_finish(r, L("L" OE "schen fehlgeschlagen", "Delete failed"), nm, n, NULL, "", "");
+}
+
 /* ---------------------------------------------------------------------------------
  * Desktop integration
  *  - AV protocol (Thing, Jinnee, Gemini, MagiC desktop, TeraDesk ...): open a file with
@@ -3482,16 +3870,32 @@ static void av_delete(Node *n)
 {
     INT16 msg[8];
     char t[48], b[200];
-    if (!AV_CAN_DEL || !build_path(n, av_mem, PATHLEN)) return;
-    safe_text(t, n->name, 36);
-    sprintf(b, L("[2][Datei " UE "ber den Desktop|l" OE "schen?|%s][L" OE "schen|Abbruch]",
-                 "[2][Delete file via|the desktop?|%s][Delete|Cancel]"), t);
+    int len, gone;
+    if (!AV_CAN_DEL || !n->parent || !build_path(n, av_mem, PATHLEN - 2)) return;
+    safe_text(t, n->name, 28);
+    if (n->isdir)
+        sprintf(b, L("[3][Ordner mit Inhalt " UE "ber|den Desktop l" OE "schen?|%s][L" OE "schen|Abbruch]",
+                     "[3][Delete folder and contents|via the desktop?|%s][Delete|Cancel]"), t);
+    else
+        sprintf(b, L("[2][Datei " UE "ber den Desktop|l" OE "schen?|%s][L" OE "schen|Abbruch]",
+                     "[2][Delete file via|the desktop?|%s][Delete|Cancel]"), t);
     if (FormAlert(2, b) != 1) return;
+    len = (int)strlen(av_mem);
+    if (n->isdir && len && av_mem[len - 1] != '\\') strcat(av_mem, "\\");   /* AV: folders end in '\\' */
     ApplWrite(app.avid, AV_DELFILE, ADR(av_mem), 0, 0, 0);
     mouse_busy(1);
-    if (!AvWaitfor(VA_FILEDELETED, msg, 10000L)) msg[3] = 0;
+    if (!AvWaitfor(VA_FILEDELETED, msg, n->isdir ? 600000L : 10000L)) msg[3] = 0;
     mouse_busy(0);
-    if (msg[3] == 1 && !file_exists(av_mem)) {
+    if (n->isdir) { strip_slash(av_mem); gone = !is_dir(av_mem); }
+    else          gone = !file_exists(av_mem);
+    if (n->isdir && !gone && msg[3] == 1) {          /* only partly deleted: re-read it */
+        snprintf(status_msg, sizeof status_msg, L("Desktop hat nicht alles gel" OE "scht: %s",
+                                                  "Desktop did not delete everything: %s"), n->name);
+        rescan_dir(n);
+        keep_msg = 1;
+        return;
+    }
+    if (msg[3] == 1 && gone) {
         snprintf(status_msg, sizeof status_msg, L("Gel" OE "scht (Desktop): %s", "Deleted (desktop): %s"), n->name);
         node_remove(n);
         finish_op();
@@ -3522,16 +3926,12 @@ static void first_arg(const char *src, char *dst, int max)
 static void open_path(const char *p)
 {
     char path[PATHLEN];
-    XA xa;
     int len;
     strncpy(path, p, sizeof path - 1); path[sizeof path - 1] = 0;
     len = (int)strlen(path);
     if (!len) return;
     if (path[len - 1] != '\\' && path[len - 1] != ':') {
-        int isdir = 0;
-        if (use_mint) isdir = Fxattr(0, path, &xa) == 0 && (xa.mode & XA_IFMT) == XA_IFDIR;
-        else          isdir = (Fattrib(path, 0, 0) & 0x10) != 0;
-        if (!isdir) {
+        if (!is_dir(path)) {
             char *bs = strrchr(path, '\\');
             if (bs) *bs = 0;
         }
@@ -3611,11 +4011,14 @@ static void __CDECL on_dragdrop(WINDOW *win, short buff[8])
     Psignal(13, oldsig);
 }
 
+static void dir_popup(Node *n, short mx, short my);
+
 static void file_popup(Node *n, short mx, short my)
 {
-    enum { P_OPEN, P_SHOW, P_COPY, P_MOVE, P_DEL, P_AVDEL, P_RESCAN };
-    char *items[8];
-    int kind[8], n_ = 0, r;
+    enum { P_OPEN, P_SHOW, P_COPY, P_MOVE, P_DEL, P_AVDEL, P_RESCAN, P_DIR };
+    static char diritem[40];
+    char *items[9], t[24];
+    int kind[9], n_ = 0, r;
 
     if (n->flags & NF_FREE) return;                 /* not a real file */
     if (AV_CAN_OPEN)  { items[n_] = (char *)L("  " OEC "ffnen  ", "  Open  ");                kind[n_++] = P_OPEN; }
@@ -3626,6 +4029,9 @@ static void file_popup(Node *n, short mx, short my)
     if (AV_CAN_DEL)   { items[n_] = (char *)L("  " UE "ber Desktop l" OE "schen  ", "  Delete via desktop  ");
                         kind[n_++] = P_AVDEL; }
     items[n_] = (char *)L("  Ordner neu einlesen  ", "  Re-read folder  ");                   kind[n_++] = P_RESCAN;
+    safe_text(t, n->parent->name, 20);                 /* operations on the folder of the file */
+    snprintf(diritem, sizeof diritem, L("  Ordner %s ...  ", "  Folder %s ...  "), t);
+    items[n_] = diritem;                                                                      kind[n_++] = P_DIR;
     busy = 1;
     popup_x = mx; popup_y = my;
     select_node(n);
@@ -3640,22 +4046,42 @@ static void file_popup(Node *n, short mx, short my)
     case P_DEL:    op_delete(n); break;
     case P_AVDEL:  av_delete(n); break;
     case P_RESCAN: rescan_dir(n->parent); break;
+    case P_DIR:    dir_popup(n->parent, mx, my); break;
     }
 }
 
-/* right click on a (lumped) folder cell: no file operations, but it can be re-read */
+/* right click on a folder: lumped folder cell, folder frame or path bar */
 static void dir_popup(Node *n, short mx, short my)
 {
-    char *items[3];
-    int r;
-    items[0] = (char *)L("  Ordner neu einlesen  ", "  Re-read folder  ");
-    items[1] = (char *)L("  Hineinzoomen  ", "  Zoom in  ");
-    items[2] = (char *)L("  Im Desktop " OEC "ffnen  ", "  Open on desktop  ");
-    select_node(n);
-    r = run_popup_tree(items, AV_CAN_XWIND ? 3 : 2, mx, my);
-    if (r == 0) rescan_dir(n);
-    else if (r == 1) set_view(n, 1);
-    else if (r == 2) av_show(n);
+    enum { D_RESCAN, D_ZOOM, D_SHOW, D_COPY, D_MOVE, D_DEL, D_AVDEL };
+    char *items[8];
+    int kind[8], n_ = 0, r;
+
+    items[n_] = (char *)L("  Ordner neu einlesen  ", "  Re-read folder  ");            kind[n_++] = D_RESCAN;
+    if (n != view_root) { items[n_] = (char *)L("  Hineinzoomen  ", "  Zoom in  ");      kind[n_++] = D_ZOOM; }
+    if (AV_CAN_XWIND) { items[n_] = (char *)L("  Im Desktop " OEC "ffnen  ", "  Open on desktop  "); kind[n_++] = D_SHOW; }
+    if (n->parent) {                                 /* not the scanned folder itself */
+        items[n_] = (char *)L("  Kopieren...  ", "  Copy...  ");                        kind[n_++] = D_COPY;
+        items[n_] = (char *)L("  Verschieben...  ", "  Move...  ");                     kind[n_++] = D_MOVE;
+        items[n_] = (char *)L("  L" OE "schen  ", "  Delete  ");                        kind[n_++] = D_DEL;
+        if (AV_CAN_DEL) { items[n_] = (char *)L("  " UE "ber Desktop l" OE "schen  ", "  Delete via desktop  ");
+                          kind[n_++] = D_AVDEL; }
+    }
+    busy = 1;
+    popup_x = mx; popup_y = my;
+    if (n != view_root) select_node(n);
+    r = run_popup_tree(items, n_, mx, my);
+    busy = 0;
+    if (r < 0 || r >= n_) return;
+    switch (kind[r]) {
+    case D_RESCAN: rescan_dir(n); break;
+    case D_ZOOM:   set_view(n, 1); break;
+    case D_SHOW:   av_show(n); break;
+    case D_COPY:   op_copy_dir(n); break;
+    case D_MOVE:   op_move_dir(n); break;
+    case D_DEL:    op_delete_dir(n); break;
+    case D_AVDEL:  av_delete(n); break;
+    }
 }
 
 static OBJECT menutree[M_NOBJ];
@@ -4220,7 +4646,8 @@ static void __CDECL on_click(WINDOW *win, short buff[8])
     if (scanning) return;
     if (my >= work.g_y + MENU_H && my < work.g_y + MENU_H + BAR_H) {   /* path bar */
         Node *v = pathbar_hit(mx);
-        if (v && !(mb & 2)) set_view(v, 1);
+        if (v && (mb & 2)) dir_popup(v, mx, my);
+        else if (v)        set_view(v, 1);
         return;
     }
     for (i = 0; i < ncells; i++) {
@@ -4238,6 +4665,16 @@ static void __CDECL on_click(WINDOW *win, short buff[8])
             }
             return;
         }
+    }
+    if (mb & 2) {                                   /* frame of a folder: the innermost one */
+        const Cell *best = NULL;
+        for (i = 0; i < nframes; i++) {
+            const Cell *f = &frames[i];
+            if (mx >= f->x && mx < f->x + f->w && my >= f->y && my < f->y + f->h &&
+                (!best || (long)f->w * f->h < (long)best->w * best->h))
+                best = f;
+        }
+        if (best && best->n && best->n->isdir) dir_popup(best->n, mx, my);
     }
 }
 
