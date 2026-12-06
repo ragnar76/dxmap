@@ -2,7 +2,7 @@
 PREFIX  = m68k-atari-mint
 CC      = $(PREFIX)-gcc
 STRIP   = $(PREFIX)-strip
-CFLAGS  = -O2 -Wall -fomit-frame-pointer
+CFLAGS  = -O2 -Wall -Wextra -Wno-unused-parameter -fomit-frame-pointer
 LIBS    = -lwindom -lgem -lldg
 
 all: dxmap.prg dxmap020.prg dxmapcf.prg

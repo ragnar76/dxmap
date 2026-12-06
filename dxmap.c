@@ -90,7 +90,7 @@ typedef struct node {
 typedef struct { short x, y, w, h; Node *n; } Cell;
 
 static WINDOW *mainwin;
-static short vh, cw, ch, bw, bh;
+static short vh, cw, ch;
 static Node *root, *view_root, *sel, *todo;
 
 /* view history (Undo / Shift+Undo) */
@@ -4740,8 +4740,11 @@ static void __CDECL on_click(WINDOW *win, short buff[8])
 int main(int argc, char **argv)
 {
     ApplInit();
-    ApplSet(APS_FLAG, FLG_NOPAL, 1, 0, 0);
-    graf_handle(&cw, &ch, &bw, &bh);
+    ApplSet(APS_FLAG, FLG_NOPAL, 1, 0, 0);          /* no palette swapping on (un)topping by WinDom */
+    {
+        short d;
+        graf_handle(&cw, &ch, &d, &d);
+    }
 
     if (Pgetpid() >= 0) {
         use_mint = 1;
