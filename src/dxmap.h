@@ -161,7 +161,8 @@ extern int busy, use_mint;
 #define M_TOP      VM(14)
 #define M_TREE     VM(15)
 #define M_LEGEND   VM(16)
-#define NV         17
+#define M_DUPES    VM(17)
+#define NV         18
 #define M_NOBJ     VM(NV)
 extern const char *cat_name_de[NCAT];
 extern const char *cat_name_en[NCAT];
@@ -236,6 +237,11 @@ typedef struct {
 extern TextWin tw_info, tw_det;
 
 /* ---- functions ---- */
+
+/* dup.c */
+extern long tree_gen;                   /* counts removals from the tree (re-read, delete) */
+void dup_find(void);
+void dup_refresh(void);
 
 /* legend.c */
 extern int   legend_on;
@@ -336,6 +342,7 @@ void size_adjust(Node *d, u64 delta, int add);
 void node_remove(Node *n);
 void finish_op(void);
 void file_popup(Node *n, short mx, short my);
+int same_file(const char *a, const char *b);
 void dir_popup(Node *n, short mx, short my);
 
 /* desktop.c */

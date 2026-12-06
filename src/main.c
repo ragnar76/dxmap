@@ -178,6 +178,7 @@ void __CDECL on_key(WINDOW *win, short buff[8])
         case 0x21: search_window(); return;                               /* ^F */
         case 0x26: export_list(); return;                                 /* ^L */
         case 0x30: open_list(LW_TREE); return;                            /* ^B */
+        case 0x20: dup_find(); return;                                    /* ^D */
         case 0x2E: toggle_colors(); return;                               /* ^C */
         case 0x13: refresh(); return;                                     /* ^R */
         }

@@ -50,7 +50,6 @@ static void free_items(char **items, char **names, const int *kind, int n);
 static int pick_folder(const char *verb, short mx, short my, char *out, int max);
 static int choose_dest_fsel(const Node *n, const char *ttl, char *dst, int max);
 static int choose_dest(const Node *n, const char *verb, char *dst, int max);
-static int same_file(const char *a, const char *b);
 static void path_too_long(const Node *n);
 static int dest_ok(const char *src, const char *dst);
 static void op_copy(Node *n);
@@ -141,6 +140,7 @@ void node_remove(Node *n)
     Node *p = n->parent, **pp;
     u64 sz = n->size;
     if (!p) return;
+    tree_gen++;
     for (pp = &p->child; *pp; pp = &(*pp)->next)
         if (*pp == n) { *pp = n->next; break; }
     n->next = NULL;
@@ -538,7 +538,7 @@ static int choose_dest(const Node *n, const char *verb, char *dst, int max)
 
 /* Same file? Under MiNT/MagiC one file can have several spellings (U:\c\x, C:\X, case
  * differences, links), so compare device + inode there. String compare only as fallback. */
-static int same_file(const char *a, const char *b)
+int same_file(const char *a, const char *b)
 {
     if (use_mint) {
         static XA xa, xb;

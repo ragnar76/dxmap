@@ -514,6 +514,7 @@ void rescan_dir(Node *d)
     if (scanning || !d || !d->isdir) return;
     if (d == root) { refresh(); return; }
     search_clear();
+    tree_gen++;                          /* the old children leave the tree */
     partial = d;
     partial_old = d->size;
     if (sel && is_under(sel, d)) sel = NULL;

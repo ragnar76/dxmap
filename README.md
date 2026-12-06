@@ -33,6 +33,8 @@ und *Map*.
 - Fenster *Größte Dateien* (die 50 größten der aktuellen Ansicht) und *Baumansicht*
   (Ordnerbaum mit Größen und Prozentanteilen), beide mit der Treemap gekoppelt
 - Legende der Dateitypen (bzw. Altersstufen) mit Anzahl, Größe und Anteil; ein Klick filtert
+- Doppelte Dateien finden (gleiche Größe, CRC32, Byte-für-Byte-Vergleich), nach
+  verschwendetem Platz sortiert
 - Kopieren, Verschieben und Löschen von Dateien und ganzen Ordnern per Rechtsklick
 - Einzelnen Ordner neu einlesen statt alles neu zu scannen
 - Ausschlussliste für Ordner, die nie gescannt werden (z. B. `U:\PROC` unter MiNT)
@@ -149,6 +151,7 @@ Ohne AV-Server fehlen diese Einträge einfach.
 | **Pfeiltasten** | Auswahl zur benachbarten Kachel bewegen |
 | **Strg+G** | Fenster *Größte Dateien* |
 | **Strg+B** | Fenster *Baumansicht* |
+| **Strg+D** | doppelte Dateien suchen |
 | **Strg+C** / **C** | Kissen-Schattierung ein/aus |
 | **G** | Ordnerränder ein/aus |
 | **A** | nach Alter färben ein/aus |
@@ -168,7 +171,8 @@ Ohne AV-Server fehlen diese Einträge einfach.
 - **Ansicht → Farbmodus** (^C, Kissen-Schattierung mit Häkchen), **Nach Alter färben** (A),
   **Freien Speicher zeigen**, **Filter…** (F), **Farben…**, **Aktualisieren** (^R),
   **Hineinzoomen**, **Eine Ebene hoch**, **Zurück**, **Vor**, **Ganz nach oben**,
-  **Größte Dateien** (^G), **Baumansicht** (^B), **Legende** (L)
+  **Größte Dateien** (^G), **Baumansicht** (^B), **Legende** (L),
+  **Doppelte Dateien…** (^D)
 
 Info, Einstellungen und Scan-Details öffnen sich in eigenen Fenstern statt in
 Alert-Boxen. Unter MiNT und MagiC laufen andere Programme dabei weiter.
@@ -199,6 +203,29 @@ Klick auf dieselbe Zeile oder ein Klick auf die Summe hebt ihn auf. Die Zahlen f
 Zoom, Neueinlesen und Dateioperationen. Auf schmalen Bildschirmen (unter 60 Zeichen)
 fällt die Spalte mit der Anzahl weg. Ob die Legende offen ist und wo sie steht, merkt
 sich DxMap in `DXMAP.INF` (Zeile `legend=offen,x,y`).
+
+### Doppelte Dateien
+
+**Ansicht → Doppelte Dateien…** (^D) sucht in der aktuellen Ansicht nach Dateien mit
+gleichem Inhalt. Damit das auch auf einem ST erträglich bleibt, geht DxMap in Stufen vor
+und liest nur, was nötig ist:
+
+1. Gleiche Größe – das steht schon im Scan, es wird nichts gelesen. Dateien unter 1 KB
+   und leere Dateien bleiben außen vor.
+2. CRC32 der ersten 4 KB – trennt die meisten Kandidaten mit wenig Lesen.
+3. CRC32 der ganzen Datei.
+4. Byte-für-Byte-Vergleich – erst danach gilt eine Datei als doppelt, eine zufällig
+   gleiche Prüfsumme führt also nie zu einem falschen Treffer.
+
+Unter MiNT werden harte Links (dieselbe Datei unter zwei Namen) nicht als Doppel gezählt.
+Während der Suche zeigt die Statuszeile den Fortschritt, **Esc** bricht ab.
+
+Das Ergebnis erscheint in einem eigenen Fenster: oben eine Summenzeile (Gruppen und
+verschwendeter Platz), darunter die Gruppen, nach verschwendetem Platz sortiert (Größe ×
+(Anzahl − 1)), jeweils mit ihren Dateien, die Pfade relativ zur durchsuchten Ansicht. Ein
+Klick auf eine Datei wählt sie in der Treemap, ein Rechtsklick öffnet das Datei-Popup
+(Kopieren, Verschieben, Löschen…). Gelöschte oder verschobene Dateien verschwinden aus der
+Liste, Gruppen mit nur noch einer Datei ebenso; ein neuer Scan leert das Fenster.
 
 ### Farben, Alter, Filter und freier Speicher
 
@@ -349,6 +376,7 @@ aufgebaut, eine RSC-Datei gibt es nicht. Der Quelltext liegt in `src/`:
 | `view.c` | Zoom und Verlauf, Auswahl, Suche, Filter, Altersfarben, freier Speicher |
 | `lists.c` | Listenfenster (größte Dateien, Baumansicht) und Export |
 | `legend.c` | Legendenfenster: Dateitypen bzw. Altersstufen mit Anzahl, Größe, Anteil |
+| `dup.c` | Suche nach doppelten Dateien (Größe, CRC32, Byte-Vergleich) und Ergebnisfenster |
 | `settings.c` | Sprache, Einstellungs- und Farbfenster, DXMAP.INF |
 | `fileops.c` | Datei- und Ordneroperationen: Popups, Ziel, Kopieren, Verschieben, Löschen |
 | `desktop.c` | AV-Protokoll, VA_START, Drag & Drop |

@@ -541,6 +541,7 @@ static void lang_switch(void)
     menu_check(M_FREE, show_free);
     menu_check(M_LEGEND, legend_on);
     legend_refresh();
+    dup_refresh();
     if (colwin)      ApplWrite(_AESapid, WM_DESTROY, colwin->handle, 0, 0, 0, 0);
     if (findwin)     ApplWrite(_AESapid, WM_DESTROY, findwin->handle, 0, 0, 0, 0);
     if (tw_info.win) ApplWrite(_AESapid, WM_DESTROY, tw_info.win->handle, 0, 0, 0, 0);

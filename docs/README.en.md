@@ -33,6 +33,7 @@ The name comes from `Dxreaddir()`, the MiNT call DxMap uses to read directories,
 - Windows *Largest files* (the 50 largest of the current view) and *Tree view*
   (folder tree with sizes and percentages), both linked to the treemap
 - Legend of the file types (or age steps) with count, size and share; a click filters
+- Find duplicate files (same size, CRC32, byte-by-byte check), sorted by wasted space
 - Copy, move and delete files and whole folders with a right click
 - Re-read a single folder instead of scanning everything again
 - Exclusion list for folders that are never scanned (e.g. `U:\PROC` under MiNT)
@@ -148,6 +149,7 @@ Without an AV server these entries are simply missing.
 | **Cursor keys** | move the selection to the neighbouring tile |
 | **Ctrl+G** | window *Largest files* |
 | **Ctrl+B** | window *Tree view* |
+| **Ctrl+D** | find duplicate files |
 | **Ctrl+C** / **C** | cushion shading on/off |
 | **G** | folder borders on/off |
 | **A** | colour by age on/off |
@@ -167,7 +169,7 @@ Without an AV server these entries are simply missing.
 - **View → Colour mode** (^C, cushion shading with check mark), **Colour by age** (A),
   **Show free space**, **Filter…** (F), **Colours…**, **Refresh** (^R), **Zoom in**,
   **One level up**, **Back**, **Forward**, **Top level**, **Largest files** (^G),
-  **Tree view** (^B), **Legend** (L)
+  **Tree view** (^B), **Legend** (L), **Duplicate files…** (^D)
 
 Info, settings and scan details open in their own windows instead of alert boxes. Under
 MiNT and MagiC other programs keep running meanwhile.
@@ -198,6 +200,28 @@ line or a click on the total removes it. The numbers follow zooming, re-reading 
 operations. On narrow screens (fewer than 60 characters) the count column is left out.
 Whether the legend is open and where it is, DxMap keeps in `DXMAP.INF` (line
 `legend=open,x,y`).
+
+### Duplicate files
+
+**View → Duplicate files…** (^D) looks for files with the same content in the current
+view. To stay bearable even on an ST, DxMap works in stages and reads only what it must:
+
+1. Same size – already known from the scan, nothing is read. Files under 1 KB and empty
+   files are skipped.
+2. CRC32 of the first 4 KB – separates most candidates with little reading.
+3. CRC32 of the whole file.
+4. Byte-by-byte comparison – only then is a file counted as a duplicate, so a chance
+   checksum match can never produce a false hit.
+
+Under MiNT, hard links (the same file under two names) are not counted as duplicates.
+The status bar shows the progress during the search, **Esc** cancels it.
+
+The result appears in a window of its own: a summary line at the top (groups and wasted
+space), below it the groups sorted by wasted space (size × (count − 1)), each with its
+files, the paths relative to the searched view. A click on a file selects it in the
+treemap, a right click opens the file popup (copy, move, delete…). Deleted or moved files
+drop out of the list, and so do groups left with a single file; a new scan clears the
+window.
 
 ### Colours, age, filter and free space
 
@@ -347,6 +371,7 @@ is no RSC file. The source is in `src/`:
 | `view.c` | zoom and history, selection, search, filter, colour by age, free space |
 | `lists.c` | list windows (largest files, tree view) and export |
 | `legend.c` | legend window: file types or age steps with count, size, share |
+| `dup.c` | duplicate file search (size, CRC32, byte comparison) and result window |
 | `settings.c` | language, settings and colour windows, DXMAP.INF |
 | `fileops.c` | file and folder operations: popups, destination, copy, move, delete |
 | `desktop.c` | AV protocol, VA_START, drag & drop |

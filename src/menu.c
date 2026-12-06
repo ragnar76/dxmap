@@ -107,7 +107,8 @@ void build_menu(int scrw)
         { "Hineinzoomen", "Return" }, { "Eine Ebene hoch", "Backspace" },
         { "Zur" UE "ck", "Undo" }, { "Vor", "Shift+Undo" }, { "Ganz nach oben", "Home" },
         { NULL, NULL },
-        { "Gr" OE "\236te Dateien", "^G" }, { "Baumansicht", "^B" }, { "Legende", "L" } };
+        { "Gr" OE "\236te Dateien", "^G" }, { "Baumansicht", "^B" }, { "Legende", "L" },
+        { "Doppelte Dateien...", "^D" } };
     static const char *vl_en[NV][2] = {
         { "Colour mode", "^C" }, { "Colour by age", "A" },
         { "Show free space", "" }, { "Filter...", "F" }, { "Colours...", "" },
@@ -117,7 +118,8 @@ void build_menu(int scrw)
         { "Zoom in", "Return" }, { "One level up", "Backspace" },
         { "Back", "Undo" }, { "Forward", "Shift+Undo" }, { "Top level", "Home" },
         { NULL, NULL },
-        { "Largest files", "^G" }, { "Tree view", "^B" }, { "Legend", "L" } };
+        { "Largest files", "^G" }, { "Tree view", "^B" }, { "Legend", "L" },
+        { "Duplicate files...", "^D" } };
     const char *(*dl)[2] = lang_en ? dl_en : dl_de;
     const char *(*vl)[2] = lang_en ? vl_en : vl_de;
     int barh = ch + 3;
@@ -316,5 +318,6 @@ void menu_exec(int item)
     case M_TOP:     open_list(LW_TOP); break;
     case M_TREE:    open_list(LW_TREE); break;
     case M_LEGEND:  legend_toggle(); break;
+    case M_DUPES:   dup_find(); break;
     }
 }
