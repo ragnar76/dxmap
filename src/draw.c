@@ -47,7 +47,6 @@ static void draw_special(const Cell *c, int kind);
 static void draw_cell(const Cell *c);
 static void draw_mark(const Cell *c);
 static void draw_sel(const Cell *c);
-static void bar_text(short x, short y, const char *txt, int maxc);
 static void draw_bar(const short *clip);
 static void draw_outline(const Node *dir);
 
@@ -471,18 +470,50 @@ static void draw_sel(const Cell *c)
     }
 }
 
-/* draws text, cut at the front ("...tail") if longer than maxc characters */
-static void bar_text(short x, short y, const char *txt, int maxc)
+/* The status bar is white, and both lines are always drawn as full-width strings padded
+ * with blanks in replace mode: new text simply overwrites the old one in a single pass.
+ * A change of the text (mouse over the next cell) draws only the lines that changed,
+ * directly into the window, without clearing anything first - so nothing flickers. */
+static char bar_drawn[2][PATHLEN + 64];          /* what is on screen now */
+
+/* copies txt into dst (maxc characters), cut at the front ("...tail") if too long */
+static void fit_front(char *dst, const char *txt, int maxc)
 {
-    char buf[PATHLEN + 64];
     int len = (int)strlen(txt);
-    if (maxc <= 0) return;
+    if (maxc <= 0) { dst[0] = 0; return; }
     if (len > maxc) {
-        if (maxc <= 3) { buf[0] = 0; }
-        else { strcpy(buf, "..."); strcat(buf, txt + len - (maxc - 3)); }
-        txt = buf;
+        if (maxc <= 3) { dst[0] = 0; return; }
+        strcpy(dst, "...");
+        strcpy(dst + 3, txt + len - (maxc - 3));
+    } else
+        strcpy(dst, txt);
+}
+
+/* the two lines exactly maxc characters wide; returns maxc */
+static int bar_compose(char l[2][PATHLEN + 64])
+{
+    GRECT b;
+    int maxc, rl, room, i, len;
+    bar_rect(&b);
+    maxc = (b.g_w - cw) / cw;
+    if (maxc > PATHLEN + 60) maxc = PATHLEN + 60;
+    if (maxc <= 0) { l[0][0] = l[1][0] = 0; return 0; }
+    rl = (int)strlen(status_r);
+    if (rl > maxc) rl = 0;                              /* window too narrow: drop the timing */
+    room = maxc - (rl ? rl + 2 : 0);
+    fit_front(l[0], status_l, room);
+    fit_front(l[1], status_l2, maxc);
+    for (i = 0; i < 2; i++) {
+        for (len = (int)strlen(l[i]); len < maxc; len++) l[i][len] = ' ';
+        l[i][maxc] = 0;
     }
-    v_gtext(vh, x, y, (char *)txt);
+    if (rl) memcpy(l[0] + maxc - rl, status_r, rl);
+    return maxc;
+}
+
+static void bar_line(const GRECT *b, int i, const char *txt)
+{
+    v_gtext(vh, (short)(b->g_x + cw / 2), (short)(b->g_y + 3 + i * (ch + 2)), (char *)txt);
 }
 
 /* status bar at the bottom of the work area; clip = pxy of the current redraw rectangle */
@@ -490,13 +521,13 @@ static void draw_bar(const short *clip)
 {
     GRECT b;
     short pxy[4], d;
-    int maxc, rl, room;
+    char l[2][PATHLEN + 64];
 
     bar_rect(&b);
     if (b.g_w <= 0 || b.g_y > clip[3] || b.g_y + b.g_h - 1 < clip[1]) return;
 
     vsf_interior(vh, FIS_SOLID);
-    vsf_color(vh, planes >= 4 ? 8 : 0);                 /* light grey, white on mono/4 colours */
+    vsf_color(vh, 0);
     pxy[0] = b.g_x; pxy[1] = b.g_y;
     pxy[2] = b.g_x + b.g_w - 1; pxy[3] = b.g_y + b.g_h - 1;
     vr_recfl(vh, pxy);
@@ -504,19 +535,54 @@ static void draw_bar(const short *clip)
     pxy[3] = pxy[1];
     v_pline(vh, 2, pxy);
 
-    vswr_mode(vh, MD_TRANS);
-    vst_color(vh, 1);
-    vst_alignment(vh, 0, 5, &d, &d);                    /* left, top */
-    maxc = (b.g_w - cw) / cw;
-    rl = (int)strlen(status_r);
-    if (rl > maxc) rl = 0;                              /* window too narrow: drop the timing */
-    room = maxc - (rl ? rl + 2 : 0);
-    bar_text((short)(b.g_x + cw / 2), (short)(b.g_y + 3), status_l, room);
-    bar_text((short)(b.g_x + cw / 2), (short)(b.g_y + 5 + ch), status_l2, maxc);
-    if (rl)
-        v_gtext(vh, (short)(b.g_x + b.g_w - cw / 2 - rl * cw), (short)(b.g_y + 3), status_r);
-    vst_alignment(vh, 0, 0, &d, &d);
+    if (bar_compose(l) > 0) {
+        vswr_mode(vh, MD_REPLACE);
+        vst_color(vh, 1);
+        vst_alignment(vh, 0, 5, &d, &d);                /* left, top */
+        bar_line(&b, 0, l[0]);
+        bar_line(&b, 1, l[1]);
+        vst_alignment(vh, 0, 0, &d, &d);
+    }
+    memcpy(bar_drawn, l, sizeof bar_drawn);
+}
+
+/* new status text: overwrite only the lines that changed, in every visible part of the
+ * window (rectangle list), with the screen locked */
+static void bar_update(void)
+{
+    GRECT b, r, g;
+    short pxy[4], d;
+    char l[2][PATHLEN + 64];
+    int i, changed[2];
+
+    if (!mainwin || work.g_w <= 0 || (mainwin->status & WS_ICONIFY)) return;
+    bar_rect(&b);
+    if (bar_compose(l) <= 0) return;
+    for (i = 0; i < 2; i++) changed[i] = strcmp(l[i], bar_drawn[i]) != 0;
+    if (!changed[0] && !changed[1]) return;
+
+    wind_update(BEG_UPDATE);
+    graf_mouse(M_OFF, 0L);
     vswr_mode(vh, MD_REPLACE);
+    vst_color(vh, 1);
+    vst_alignment(vh, 0, 5, &d, &d);
+    wind_get(mainwin->handle, WF_FIRSTXYWH, &r.g_x, &r.g_y, &r.g_w, &r.g_h);
+    while (r.g_w && r.g_h) {
+        for (i = 0; i < 2; i++) {
+            if (!changed[i]) continue;
+            g.g_x = b.g_x; g.g_y = b.g_y + 3 + i * (ch + 2); g.g_w = b.g_w; g.g_h = ch;
+            if (!rc_intersect(&r, &g)) continue;
+            pxy[0] = g.g_x; pxy[1] = g.g_y; pxy[2] = g.g_x + g.g_w - 1; pxy[3] = g.g_y + g.g_h - 1;
+            vs_clip(vh, 1, pxy);
+            bar_line(&b, i, l[i]);
+        }
+        wind_get(mainwin->handle, WF_NEXTXYWH, &r.g_x, &r.g_y, &r.g_w, &r.g_h);
+    }
+    vs_clip(vh, 0, pxy);
+    vst_alignment(vh, 0, 0, &d, &d);
+    graf_mouse(M_ON, 0L);
+    wind_update(END_UPDATE);
+    memcpy(bar_drawn, l, sizeof bar_drawn);
 }
 
 /* dashed outline around the folder that contains the selected file (not for the folder
@@ -749,11 +815,5 @@ void update_info(void)
                  a, b, c, d, ncells);
     }
 
-    if (mainwin && work.g_w > 0) {
-        GRECT g;
-        clock_t keep = t_draw;          /* drawing the bar is not part of the measurement */
-        bar_rect(&g);
-        post_redraw(&g);
-        t_draw = keep;
-    }
+    bar_update();
 }
