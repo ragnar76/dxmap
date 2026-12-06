@@ -32,12 +32,14 @@ The name comes from `Dxreaddir()`, the MiNT call DxMap uses to read directories,
 - Outline around the folder of the selected file
 - Windows *Largest files* (the 50 largest of the current view) and *Tree view*
   (folder tree with sizes and percentages), both linked to the treemap
-- Copy, move and delete files with a right click
+- Copy, move and delete files and whole folders with a right click
 - Re-read a single folder instead of scanning everything again
 - Exclusion list for folders that are never scanned (e.g. `U:\PROC` under MiNT)
 - Search by file name, hits are marked in the treemap
 - Export of the current view as a list (text file, semicolon separated)
 - Status bar with path and size of the selected file
+- Iconify (AES 4.1) with a small treemap icon
+- Correct sizes for files of 4 GB and more (MiNT with ext2 or hostfs, via `Fstat64`)
 - Settings window, settings stored in `DXMAP.INF`
 - Timing of the single phases (scan, sort, layout, draw)
 - Works with the desktop (AV protocol): open a file, show it on the desktop, delete it
@@ -95,8 +97,8 @@ its folder is scanned.
 | Left click on a tile | select the file or folder; path and size appear in the status bar, the file's folder gets a dashed outline |
 | Double click | zoom one level deeper, into the folder that contains the tile |
 | Shift+double click on a file | open the file via the desktop (AV protocol) |
-| Right click on a file | popup *Open / Show on desktop / Copy… / Move… / Delete / Delete via desktop / Re-read folder* |
-| Right click on a grey folder tile | popup *Re-read folder / Zoom in / Open on desktop* |
+| Right click on a file | popup *Open / Show on desktop / Copy… / Move… / Delete / Delete via desktop / Re-read folder / Folder NAME …*; the last entry opens the folder popup for the file's folder |
+| Right click on a grey folder tile, a folder outline or a folder in the path bar | folder popup *Re-read folder / Zoom in / Open on desktop / Copy… / Move… / Delete / Delete via desktop* (no file operations for the scanned folder itself) |
 | Click in the path bar | jump straight to that folder |
 
 For copy and move, the destination is chosen with cascading popups: drive → folder →
@@ -106,6 +108,13 @@ overwriting and before deleting. The treemap is updated afterwards without a new
 While copying, the status bar shows the progress in percent; **Esc** cancels and the
 partly written destination file is deleted.
 
+**Folders** are copied, moved or deleted with all their contents. If the destination
+folder already exists, DxMap asks whether to merge; files with the same name are then
+replaced. Moving on the same drive just renames, otherwise DxMap copies and then deletes
+the source. Before deleting, the alert shows the size and the number of files and
+folders. The status bar counts the files done, **Esc** cancels. Afterwards DxMap re-reads
+only the folders concerned.
+
 ### Working with the desktop
 
 If an AV server is running (Thing, Jinnee, Gemini, TeraDesk, the MagiC desktop …), DxMap
@@ -114,8 +123,8 @@ registers with it. What the server supports appears in the right-click popup:
 - **Open** – open the file with its assigned program (`AV_STARTPROG`), also by
   Shift+double click
 - **Show on desktop** – open a desktop window on the folder with the file selected
-  (`AV_XWIND`); for folder tiles *Open on desktop*
-- **Delete via desktop** – the desktop deletes the file (`AV_DELFILE`); whether it ends
+  (`AV_XWIND`); for folders *Open on desktop*
+- **Delete via desktop** – the desktop deletes the file or folder (`AV_DELFILE`); whether it ends
   up in a trash can depends on the desktop's settings
 
 Without an AV server these entries are simply missing.

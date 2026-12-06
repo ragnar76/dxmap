@@ -18,16 +18,14 @@
 
 - [x] Bedienung sichtbar machen: Zoom, Esc, T, D, + und − gibt es nur als Tasten. Sie stehen weder im Menü noch in der Info-Box. Menüeinträge wie „Ansicht → Hineinzoomen / Eine Ebene hoch“ und Kürzel im Menütext („Öffnen… ^O“) würden helfen.
 - [x] Ordner per Drag & Drop oder VA_START: Ziehst du einen Ordner auf das Fenster oder auf das Programm-Icon, während DxMap läuft, passiert nichts. Nur beim Start wird ein Pfad als Argument gelesen. Für beides gibt es Atari-Standardprotokolle, WinDom hat in examples/frame/dragdrop.c ein Beispiel.
-- [ ] Dateiname beim Überfahren: Eine Sprechblase (BubbleGEM, WinDom hat examples/bubble) oder ein Live-Update der Statuszeile, ohne dass man klicken muss.
-- [ ] Dateioperationen auch für Ordner: Der Rechtsklick funktioniert nur bei Dateien. Ordner lassen sich nicht löschen, kopieren oder verschieben. Nützlich wäre außerdem „Im Desktop zeigen“ bzw. „Öffnen“ über das AV-Protokoll. *(Teilweise erledigt in 0.2.0: Ordner neu einlesen, hineinzoomen, im Desktop öffnen. Kopieren, Verschieben und Löschen von Ordnern fehlen noch.)*
+- [x] Dateioperationen auch für Ordner: Der Rechtsklick funktioniert nur bei Dateien. Ordner lassen sich nicht löschen, kopieren oder verschieben. Nützlich wäre außerdem „Im Desktop zeigen“ bzw. „Öffnen“ über das AV-Protokoll. *(Erledigt: neu einlesen, hineinzoomen, im Desktop öffnen seit 0.2.0; Kopieren, Verschieben und Löschen von Ordnern danach.)*
 - [ ] Legende der Dateitypen mit Anteilen: Welche Farbe ist was, und wie viel Platz belegt sie? Stand schon auf der alten Liste.
-- [ ] Belegte Cluster statt Dateigröße: Zeigt den tatsächlichen Platzverbrauch, auch von der alten Liste.
-- [ ] Ikonifizieren: Das Fenster hat keinen Iconify-Knopf (SMALLER).
+- [x] Ikonifizieren: Das Fenster hat keinen Iconify-Knopf (SMALLER). *(SMALLER-Knopf ab AES 4.1, unter älterem TOS Shift+Ctrl+Schließer über WinDom.)*
 
 ## 4. Randfälle im Code
 
-- [ ] Dateien über 4 GB: Fxattr und Dxreaddir liefern die Größe nur als 32-Bit-Wert. Unter MiNT mit ext2 oder hostfs werden solche Dateien zu klein gezählt. Abhilfe wäre Fstat64 für betroffene Dateien.
-- [ ] Aufräumen aus dem Review: FLG_NOPAL ist überflüssig, bw/bh sind ungenutzt, dazu einige const-Warnungen mit -Wextra.
+- [x] Dateien über 4 GB: Fxattr und Dxreaddir liefern die Größe nur als 32-Bit-Wert. Unter MiNT mit ext2 oder hostfs werden solche Dateien zu klein gezählt. Abhilfe wäre Fstat64 für betroffene Dateien. *(Fstat64 nur für Dateien, deren belegte Blöcke 4 GB erreichen oder deren Größe abgeschnitten aussieht.)*
+- [x] Aufräumen aus dem Review: FLG_NOPAL ist überflüssig, bw/bh sind ungenutzt, dazu einige const-Warnungen mit -Wextra. *(bw/bh entfernt; FLG_NOPAL bleibt, es verhindert das Palettenumschalten durch WinDom; Build jetzt mit -Wextra ohne Warnungen.)*
 - [x] ARAnyM/XaAES-Menüfehler: Er ist nur umgangen, nicht behoben. Wenn Hatari sauber ist, würde ich ihn als Eigenheit von XaAES bzw. ARAnyM abhaken. *(Unter MagiC und Hatari sauber – Eigenheit von ARAnyM/XaAES, Neuzeichnen nach dem Menü bleibt als Schutz.)*
 
-Stand nach 0.3.0: Veröffentlichung und Tests sind erledigt. Als Nächstes bieten sich die Legende und das Ikonifizieren an, danach Ordneroperationen und der Dateiname beim Überfahren.
+Stand: Offen ist nur noch die Legende der Dateitypen. Gestrichen wurden der Dateiname beim Überfahren (vorerst) und die Anzeige belegter Cluster (Atari-Anwender rechnen in Bytes).

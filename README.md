@@ -32,12 +32,14 @@ und *Map*.
 - Rahmen um den Ordner der gewählten Datei
 - Fenster *Größte Dateien* (die 50 größten der aktuellen Ansicht) und *Baumansicht*
   (Ordnerbaum mit Größen und Prozentanteilen), beide mit der Treemap gekoppelt
-- Kopieren, Verschieben und Löschen von Dateien per Rechtsklick
+- Kopieren, Verschieben und Löschen von Dateien und ganzen Ordnern per Rechtsklick
 - Einzelnen Ordner neu einlesen statt alles neu zu scannen
 - Ausschlussliste für Ordner, die nie gescannt werden (z. B. `U:\PROC` unter MiNT)
 - Suche nach Dateinamen mit Markierung der Treffer in der Treemap
 - Export der aktuellen Ansicht als Liste (Textdatei, Semikolon-getrennt)
 - Statusleiste mit Pfad und Größe der gewählten Datei
+- Ikonifizieren (AES 4.1) mit kleinem Treemap-Symbol
+- Richtige Größen auch für Dateien ab 4 GB (MiNT mit ext2 oder hostfs, über `Fstat64`)
 - Einstellungsfenster, Einstellungen dauerhaft in `DXMAP.INF`
 - Zeitmessung der einzelnen Phasen (Scan, Sortieren, Layout, Zeichnen)
 - Zusammenarbeit mit dem Desktop (AV-Protokoll): Datei öffnen, im Desktop zeigen,
@@ -96,8 +98,8 @@ auch per `VA_START` (Ziehen auf das Icon) und per Drag & Drop auf sein Fenster
 | Linksklick auf Kachel | Datei bzw. Ordner wählen; Pfad und Größe erscheinen in der Statusleiste, der Ordner der Datei wird gestrichelt umrandet |
 | Doppelklick | eine Ebene tiefer zoomen, in den Ordner, der die Kachel enthält |
 | Shift+Doppelklick auf Datei | Datei über den Desktop öffnen (AV-Protokoll) |
-| Rechtsklick auf Datei | Popup *Öffnen / Im Desktop zeigen / Kopieren… / Verschieben… / Löschen / Über Desktop löschen / Ordner neu einlesen* |
-| Rechtsklick auf graue Ordnerkachel | Popup *Ordner neu einlesen / Hineinzoomen / Im Desktop öffnen* |
+| Rechtsklick auf Datei | Popup *Öffnen / Im Desktop zeigen / Kopieren… / Verschieben… / Löschen / Über Desktop löschen / Ordner neu einlesen / Ordner NAME …*; der letzte Eintrag öffnet das Ordner-Popup für den Ordner der Datei |
+| Rechtsklick auf graue Ordnerkachel, Ordnerrahmen oder Ordner in der Pfadleiste | Ordner-Popup *Ordner neu einlesen / Hineinzoomen / Im Desktop öffnen / Kopieren… / Verschieben… / Löschen / Über Desktop löschen* (die Dateioperationen nicht für den gescannten Ordner selbst) |
 | Klick in die Pfadleiste | direkt in diesen Ordner springen |
 
 Beim Kopieren und Verschieben wird das Ziel über aufklappende Popups gewählt:
@@ -107,6 +109,13 @@ Dateiauswahl. Vor dem Überschreiben und vor dem Löschen wird nachgefragt. Die 
 wird danach ohne neuen Scan angepasst. Während des Kopierens zeigt die Statusleiste den
 Fortschritt in Prozent; **Esc** bricht ab, die angefangene Zieldatei wird gelöscht.
 
+**Ordner** werden samt Inhalt kopiert, verschoben oder gelöscht. Gibt es den Zielordner
+schon, fragt DxMap, ob zusammengeführt werden soll; gleichnamige Dateien werden dann
+überschrieben. Verschieben auf demselben Laufwerk benennt nur um, sonst wird kopiert und
+danach die Quelle gelöscht. Vor dem Löschen zeigt die Rückfrage Größe sowie Zahl der
+Dateien und Ordner. Die Statusleiste zählt die erledigten Dateien, **Esc** bricht ab.
+Danach liest DxMap nur die betroffenen Ordner neu ein.
+
 ### Zusammenarbeit mit dem Desktop
 
 Läuft ein AV-Server (Thing, Jinnee, Gemini, TeraDesk, der MagiC-Desktop …), meldet sich
@@ -115,8 +124,8 @@ DxMap dort an. Was der Server kann, erscheint im Rechtsklick-Popup:
 - **Öffnen** – die Datei mit dem zugeordneten Programm öffnen (`AV_STARTPROG`),
   auch per Shift+Doppelklick
 - **Im Desktop zeigen** – ein Desktop-Fenster auf den Ordner öffnen, die Datei ist
-  markiert (`AV_XWIND`); für Ordnerkacheln *Im Desktop öffnen*
-- **Über Desktop löschen** – der Desktop löscht die Datei (`AV_DELFILE`); ob sie dabei
+  markiert (`AV_XWIND`); für Ordner *Im Desktop öffnen*
+- **Über Desktop löschen** – der Desktop löscht die Datei bzw. den Ordner (`AV_DELFILE`); ob sie dabei
   im Papierkorb landet, hängt von dessen Einstellungen ab
 
 Ohne AV-Server fehlen diese Einträge einfach.
