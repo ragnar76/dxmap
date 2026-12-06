@@ -32,6 +32,7 @@ und *Map*.
 - Rahmen um den Ordner der gewählten Datei
 - Fenster *Größte Dateien* (die 50 größten der aktuellen Ansicht) und *Baumansicht*
   (Ordnerbaum mit Größen und Prozentanteilen), beide mit der Treemap gekoppelt
+- Legende der Dateitypen (bzw. Altersstufen) mit Anzahl, Größe und Anteil; ein Klick filtert
 - Kopieren, Verschieben und Löschen von Dateien und ganzen Ordnern per Rechtsklick
 - Einzelnen Ordner neu einlesen statt alles neu zu scannen
 - Ausschlussliste für Ordner, die nie gescannt werden (z. B. `U:\PROC` unter MiNT)
@@ -151,6 +152,7 @@ Ohne AV-Server fehlen diese Einträge einfach.
 | **Strg+C** / **C** | Kissen-Schattierung ein/aus |
 | **G** | Ordnerränder ein/aus |
 | **A** | nach Alter färben ein/aus |
+| **L** | Legende ein/aus |
 | **F** | Filter: Popup mit den Dateitypen an der Mausposition |
 | **+** / **−** | Mindestgröße der Kacheln erhöhen/verringern |
 | **T** | Zeitmessung in der Statusleiste ein/aus |
@@ -166,7 +168,7 @@ Ohne AV-Server fehlen diese Einträge einfach.
 - **Ansicht → Farbmodus** (^C, Kissen-Schattierung mit Häkchen), **Nach Alter färben** (A),
   **Freien Speicher zeigen**, **Filter…** (F), **Farben…**, **Aktualisieren** (^R),
   **Hineinzoomen**, **Eine Ebene hoch**, **Zurück**, **Vor**, **Ganz nach oben**,
-  **Größte Dateien** (^G), **Baumansicht** (^B)
+  **Größte Dateien** (^G), **Baumansicht** (^B), **Legende** (L)
 
 Info, Einstellungen und Scan-Details öffnen sich in eigenen Fenstern statt in
 Alert-Boxen. Unter MiNT und MagiC laufen andere Programme dabei weiter.
@@ -182,6 +184,21 @@ Ordner auf und zu, ein Klick auf einen Ordner zoomt die Treemap dorthin, ein Kli
 eine Datei zoomt in ihren Ordner und wählt sie. Umgekehrt folgt der Baum der Auswahl in
 der Treemap. Beide Fenster lassen sich scrollen, in der Größe ändern und bleiben neben
 dem Hauptfenster offen; die Tastenkürzel funktionieren auch dort.
+
+### Legende
+
+**Ansicht → Legende** (L) öffnet ein kleines eigenes Fenster, das Hauptfenster behält
+seine Größe. Es listet die Dateitypen der aktuellen Ansicht, nach Größe sortiert, jeweils
+mit Farbfeld (so gezeichnet wie die Kacheln, monochrom mit dem Muster), Anzahl der
+Dateien, Größe und Anteil; darunter die Summe. Typen, die in der Ansicht nicht vorkommen,
+fehlen, und das Fenster passt seine Höhe an. Ist *Nach Alter färben* an, zeigt die
+Legende die Altersstufen (bis 1 Woche … älter, ohne Datum).
+
+Ein Klick auf einen Typ setzt den Filter darauf (die Zeile wird invers), ein zweiter
+Klick auf dieselbe Zeile oder ein Klick auf die Summe hebt ihn auf. Die Zahlen folgen
+Zoom, Neueinlesen und Dateioperationen. Auf schmalen Bildschirmen (unter 60 Zeichen)
+fällt die Spalte mit der Anzahl weg. Ob die Legende offen ist und wo sie steht, merkt
+sich DxMap in `DXMAP.INF` (Zeile `legend=offen,x,y`).
 
 ### Farben, Alter, Filter und freier Speicher
 
@@ -242,7 +259,7 @@ für Dateien. Die Datei lässt sich in jede Tabellenkalkulation laden.
 **OK** übernimmt, **Abbruch** verwirft, **Sichern** übernimmt und schreibt
 `DXMAP.INF` in das Verzeichnis, aus dem DxMap gestartet wurde, einschließlich Position
 und Größe des Hauptfensters. Existiert die Datei, wird beim Beenden nur die
-Fensterposition darin aktualisiert. Die Datei wird beim Start gelesen und ist eine
+Fensterposition (und die der Legende) darin aktualisiert. Die Datei wird beim Start gelesen und ist eine
 einfache Textdatei:
 
 ```
@@ -256,6 +273,7 @@ free=0
 lang=0
 exclude=U:\PROC;U:\KERN;U:\DEV
 win=40,60,560,300
+legend=1,420,40
 color0=0
 color1=1
 ...
@@ -330,6 +348,7 @@ aufgebaut, eine RSC-Datei gibt es nicht. Der Quelltext liegt in `src/`:
 | `menu.c` | eigene Menüzeile im Fenster |
 | `view.c` | Zoom und Verlauf, Auswahl, Suche, Filter, Altersfarben, freier Speicher |
 | `lists.c` | Listenfenster (größte Dateien, Baumansicht) und Export |
+| `legend.c` | Legendenfenster: Dateitypen bzw. Altersstufen mit Anzahl, Größe, Anteil |
 | `settings.c` | Sprache, Einstellungs- und Farbfenster, DXMAP.INF |
 | `fileops.c` | Datei- und Ordneroperationen: Popups, Ziel, Kopieren, Verschieben, Löschen |
 | `desktop.c` | AV-Protokoll, VA_START, Drag & Drop |

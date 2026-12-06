@@ -192,6 +192,7 @@ void toggle_age(void)
                  "1 year, green 2 years, cyan 5 years, blue older, grey no date")
              : L("Farbe nach Dateityp", "Colour by file type"));
     redraw_all();
+    legend_refresh();
     update_info();
 }
 
@@ -215,7 +216,13 @@ void filter_menu(short x, short y)
     }
     r = MenuPopUp(list, x, y, NCAT + 1, -1, filter_cat + 2, P_LIST | P_WNDW | P_CHCK);
     if (r < 1 || r > NCAT + 1) return;
-    filter_cat = r - 2;
+    set_filter(r - 2);
+}
+
+/* show only one file type (-1 = all); from the filter popup or the legend */
+void set_filter(int cat)
+{
+    filter_cat = cat;
     if (filter_cat >= 0 && view_root) {
         u32 n = 0; u64 sz = 0; char b[40];
         filter_count(view_root, &n, &sz);
@@ -227,6 +234,7 @@ void filter_menu(short x, short y)
         snprintf(status_msg, sizeof status_msg, "%s", L("Filter aus", "Filter off"));
     redraw_all();
     update_info();
+    legend_refresh();
 }
 
 static int ci_strstr(const char *h, const char *n)
@@ -374,6 +382,7 @@ void toggle_colors(void)
     cushions_on = !cushions_on;
     menu_check(M_COLOR, cushions_on);
     redraw_all();
+    legend_refresh();
 }
 
 void set_min_px(int step)               /* step -1 / +1 through min_steps */

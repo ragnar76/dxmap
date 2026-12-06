@@ -205,6 +205,7 @@ void __CDECL on_key(WINDOW *win, short buff[8])
     case '-': set_min_px(-1); break;
     case 'G': show_dirs = !show_dirs; relayout_redraw(); break;
     case 'A': toggle_age(); break;
+    case 'L': legend_toggle(); break;
     case 'N': search_goto(match_idx + 1); break;
     case 'F': if (!scanning && root) { short x, y, d; graf_mkstate(&x, &y, &d, &d); filter_menu(x, y); } break;
     case '\r': case '\n': zoom_in(); break;
@@ -422,6 +423,7 @@ int main(int argc, char **argv)
         WindOpen(mainwin, wx, wy, ww, wh);
     }
     relayout();
+    legend_restore();                                /* open again if it was open last time */
 
     av_init();
     if (argc > 1 && argv[1][0]) open_path(argv[1]);

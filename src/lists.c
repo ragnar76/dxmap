@@ -221,6 +221,7 @@ static int tree_open_to(Node *n)
 void lists_refresh(void)
 {
     int k;
+    legend_refresh();
     for (k = 0; k < 2; k++) {
         ListWin *l = &lwin[k];
         if (!l->win) { l->n = 0; continue; }

@@ -32,6 +32,7 @@ The name comes from `Dxreaddir()`, the MiNT call DxMap uses to read directories,
 - Outline around the folder of the selected file
 - Windows *Largest files* (the 50 largest of the current view) and *Tree view*
   (folder tree with sizes and percentages), both linked to the treemap
+- Legend of the file types (or age steps) with count, size and share; a click filters
 - Copy, move and delete files and whole folders with a right click
 - Re-read a single folder instead of scanning everything again
 - Exclusion list for folders that are never scanned (e.g. `U:\PROC` under MiNT)
@@ -150,6 +151,7 @@ Without an AV server these entries are simply missing.
 | **Ctrl+C** / **C** | cushion shading on/off |
 | **G** | folder borders on/off |
 | **A** | colour by age on/off |
+| **L** | legend on/off |
 | **F** | filter: popup with the file types at the mouse position |
 | **+** / **−** | increase/decrease the minimum tile size |
 | **T** | timing in the status bar on/off |
@@ -165,7 +167,7 @@ Without an AV server these entries are simply missing.
 - **View → Colour mode** (^C, cushion shading with check mark), **Colour by age** (A),
   **Show free space**, **Filter…** (F), **Colours…**, **Refresh** (^R), **Zoom in**,
   **One level up**, **Back**, **Forward**, **Top level**, **Largest files** (^G),
-  **Tree view** (^B)
+  **Tree view** (^B), **Legend** (L)
 
 Info, settings and scan details open in their own windows instead of alert boxes. Under
 MiNT and MagiC other programs keep running meanwhile.
@@ -181,6 +183,21 @@ click on a folder zooms the treemap there, a click on a file zooms into its fold
 selects it. The other way round, the tree follows the selection in the treemap. Both
 windows can be scrolled and resized and stay open next to the main window; the
 shortcuts work there as well.
+
+### Legend
+
+**View → Legend** (L) opens a small window of its own, so the main window keeps its size.
+It lists the file types of the current view sorted by size, each with a colour box
+(drawn like the tiles, on monochrome with the pattern), number of files, size and share;
+below, the total. Types that do not occur in the view are left out, and the window fits
+its height. With *Colour by age* on, the legend shows the age steps (up to 1 week …
+older, no date).
+
+A click on a type sets the filter to it (the line is inverted), a second click on the same
+line or a click on the total removes it. The numbers follow zooming, re-reading and file
+operations. On narrow screens (fewer than 60 characters) the count column is left out.
+Whether the legend is open and where it is, DxMap keeps in `DXMAP.INF` (line
+`legend=open,x,y`).
 
 ### Colours, age, filter and free space
 
@@ -238,7 +255,7 @@ file can be loaded into any spreadsheet.
 
 **OK** applies, **Cancel** discards, **Save** applies and writes `DXMAP.INF` to the
 directory DxMap was started from, including position and size of the main window. If
-the file exists, only the window position in it is updated when you quit. The file is
+the file exists, only the window position (and that of the legend) in it is updated when you quit. The file is
 read at start and is a simple text file:
 
 ```
@@ -252,6 +269,7 @@ free=0
 lang=0
 exclude=U:\PROC;U:\KERN;U:\DEV
 win=40,60,560,300
+legend=1,420,40
 color0=0
 color1=1
 ...
@@ -328,6 +346,7 @@ is no RSC file. The source is in `src/`:
 | `menu.c` | own menu bar inside the window |
 | `view.c` | zoom and history, selection, search, filter, colour by age, free space |
 | `lists.c` | list windows (largest files, tree view) and export |
+| `legend.c` | legend window: file types or age steps with count, size, share |
 | `settings.c` | language, settings and colour windows, DXMAP.INF |
 | `fileops.c` | file and folder operations: popups, destination, copy, move, delete |
 | `desktop.c` | AV protocol, VA_START, drag & drop |

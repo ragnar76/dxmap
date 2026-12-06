@@ -39,7 +39,6 @@ static int pathbar_layout(Seg *seg, short *dots_x);
 static void draw_pathbar(const short *clip);
 static void hsv2rgb(int hdeg, int s, int v, short *rgb);
 static short nearest_pen(const short *target, short sys_pal[256][3], int npens);
-static int age_step(const Node *n);
 static int color_of(const Node *n);
 static void draw_cushion(const Cell *c, int hue);
 static void draw_flat(const Cell *c, int hue);
@@ -300,7 +299,7 @@ long dos_days(u32 date)                   /* DOS date -> days, good enough for a
     return y * 365 + y / 4 + (m ? m - 1 : 0) * 304 / 10 + d;
 }
 
-static int age_step(const Node *n)
+int age_step(const Node *n)
 {
     static const long lim[] = { 7, 31, 182, 365, 730, 1825 };
     long age;
@@ -426,6 +425,27 @@ static void draw_special(const Cell *c, int kind)
         pxy[2] = pxy[4]; pxy[3] = pxy[1];
         v_pline(vh, 5, pxy);
     }
+}
+
+/* colour box for the legend, drawn like a cell; col < 0: only a frame */
+void draw_color_box(const Cell *c, int col)
+{
+    short pxy[10];
+    if (col >= 0) {
+        if (cushions_on) { vsf_interior(vh, FIS_SOLID); draw_cushion(c, col); }
+        else draw_flat(c, col);
+        return;
+    }
+    vsf_interior(vh, FIS_SOLID);
+    vsf_color(vh, 0);
+    pxy[0] = c->x; pxy[1] = c->y; pxy[2] = c->x + c->w - 1; pxy[3] = c->y + c->h - 1;
+    vr_recfl(vh, pxy);
+    vsl_color(vh, 1);
+    pxy[4] = pxy[2]; pxy[5] = pxy[3];
+    pxy[6] = pxy[0]; pxy[7] = pxy[3];
+    pxy[8] = pxy[0]; pxy[9] = pxy[1];
+    pxy[2] = pxy[4]; pxy[3] = pxy[1];
+    v_pline(vh, 5, pxy);
 }
 
 static void draw_cell(const Cell *c)

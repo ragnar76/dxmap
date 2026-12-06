@@ -137,6 +137,7 @@ static void __CDECL col_button(WINDOW *win, int index, int mode, void *data)
     if (index == C_CANCEL) { ApplWrite(_AESapid, WM_DESTROY, win->handle, 0, 0, 0, 0); return; }
     for (i = 0; i < NNAMED; i++) cat_color[i] = t_col[i];
     redraw_all();
+    legend_refresh();
     if (index == C_SAVE) {
         snprintf(status_msg, sizeof status_msg, "%s", save_settings()
                  ? L("Farben gesichert", "Colours saved")
@@ -309,6 +310,7 @@ static int apply_settings(void)
     }
     if (relay) relayout_redraw();
     else if (recolor) redraw_all();
+    if (recolor) legend_refresh();
     newlang = lang_decide();
     if (newlang != lang_en) { lang_en = newlang; lang_switch(); return 1; }
     return 0;
@@ -326,6 +328,13 @@ void load_settings(void)
             int x, y, w, h;
             if (sscanf(line + 4, "%d,%d,%d,%d", &x, &y, &w, &h) == 4) {
                 win_pos[0] = x; win_pos[1] = y; win_pos[2] = w; win_pos[3] = h;
+            }
+            continue;
+        }
+        if (!strncmp(line, "legend=", 7)) {
+            int on, x, y;
+            if (sscanf(line + 7, "%d,%d,%d", &on, &x, &y) == 3) {
+                legend_on = on != 0; legend_pos[0] = x; legend_pos[1] = y;
             }
             continue;
         }
@@ -369,12 +378,14 @@ void save_win_pos(void)
     FILE *f = fopen(inf_path, "r");
     if (!f || win_pos[2] <= 0) { if (f) fclose(f); return; }
     while (n < 39 && fgets(l, sizeof l, f))
-        if (strncmp(l, "win=", 4)) strcpy(lines[n++], l);
+        if (strncmp(l, "win=", 4) && strncmp(l, "legend=", 7)) strcpy(lines[n++], l);
     fclose(f);
     f = fopen(inf_path, "w");
     if (!f) return;
     for (i = 0; i < n; i++) fputs(lines[i], f);
     fprintf(f, "win=%d,%d,%d,%d\n", win_pos[0], win_pos[1], win_pos[2], win_pos[3]);
+    legend_remember();
+    fprintf(f, "legend=%d,%d,%d\n", legend_on, legend_pos[0], legend_pos[1]);
     fclose(f);
 }
 
@@ -399,6 +410,8 @@ static int save_settings(void)
     fprintf(f, "agecolor=%d\nfree=%d\nlang=%d\nexclude=%s\n", age_mode, show_free, lang_cfg, excl_str);
     if (win_pos[2] > 0)
         fprintf(f, "win=%d,%d,%d,%d\n", win_pos[0], win_pos[1], win_pos[2], win_pos[3]);
+    legend_remember();
+    fprintf(f, "legend=%d,%d,%d\n", legend_on, legend_pos[0], legend_pos[1]);
     for (i = 0; i < NNAMED; i++) fprintf(f, "color%d=%d\n", i, cat_color[i]);
     return fclose(f) == 0;
 }
@@ -526,6 +539,8 @@ static void lang_switch(void)
     menu_check(M_COLOR, cushions_on);
     menu_check(M_AGE, age_mode);
     menu_check(M_FREE, show_free);
+    menu_check(M_LEGEND, legend_on);
+    legend_refresh();
     if (colwin)      ApplWrite(_AESapid, WM_DESTROY, colwin->handle, 0, 0, 0, 0);
     if (findwin)     ApplWrite(_AESapid, WM_DESTROY, findwin->handle, 0, 0, 0, 0);
     if (tw_info.win) ApplWrite(_AESapid, WM_DESTROY, tw_info.win->handle, 0, 0, 0, 0);

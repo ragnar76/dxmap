@@ -160,7 +160,8 @@ extern int busy, use_mint;
 #define M_HOME     VM(12)
 #define M_TOP      VM(14)
 #define M_TREE     VM(15)
-#define NV         16
+#define M_LEGEND   VM(16)
+#define NV         17
 #define M_NOBJ     VM(NV)
 extern const char *cat_name_de[NCAT];
 extern const char *cat_name_en[NCAT];
@@ -236,6 +237,14 @@ extern TextWin tw_info, tw_det;
 
 /* ---- functions ---- */
 
+/* legend.c */
+extern int   legend_on;
+extern short legend_pos[2];
+void legend_refresh(void);
+void legend_remember(void);
+void legend_toggle(void);
+void legend_restore(void);
+
 /* main.c */
 void hover_reset(void);
 void __CDECL on_key(WINDOW *win, short buff[8]);
@@ -268,6 +277,8 @@ void post_full_redraw(void);
 void redraw_node(const Node *n);
 void setup_colors(void);
 int cat_of(const Node *n);
+int age_step(const Node *n);
+void draw_color_box(const Cell *c, int col);
 long dos_days(u32 date);
 void redraw_outline(const Node *dir);
 void __CDECL on_icondraw(WINDOW *win, short buff[8]);
@@ -297,6 +308,7 @@ void free_add(void);
 void toggle_free(void);
 void toggle_age(void);
 void filter_menu(short x, short y);
+void set_filter(int cat);
 void search_clear(void);
 void search_goto(long i);
 void search_window(void);
