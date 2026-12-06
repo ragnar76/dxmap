@@ -65,7 +65,7 @@ static int lang_decide(void)
     else c = Supexec(tos_country);
     return !(c == 1 || c == 8);
 }
-#define APPVERSION  "0.3.0"
+#define APPVERSION  "0.4.0"
 
 typedef unsigned long long u64;
 typedef unsigned long      u32;
