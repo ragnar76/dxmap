@@ -19,7 +19,7 @@
 - [x] Bedienung sichtbar machen: Zoom, Esc, T, D, + und − gibt es nur als Tasten. Sie stehen weder im Menü noch in der Info-Box. Menüeinträge wie „Ansicht → Hineinzoomen / Eine Ebene hoch“ und Kürzel im Menütext („Öffnen… ^O“) würden helfen.
 - [x] Ordner per Drag & Drop oder VA_START: Ziehst du einen Ordner auf das Fenster oder auf das Programm-Icon, während DxMap läuft, passiert nichts. Nur beim Start wird ein Pfad als Argument gelesen. Für beides gibt es Atari-Standardprotokolle, WinDom hat in examples/frame/dragdrop.c ein Beispiel.
 - [x] Dateioperationen auch für Ordner: Der Rechtsklick funktioniert nur bei Dateien. Ordner lassen sich nicht löschen, kopieren oder verschieben. Nützlich wäre außerdem „Im Desktop zeigen“ bzw. „Öffnen“ über das AV-Protokoll. *(Erledigt: neu einlesen, hineinzoomen, im Desktop öffnen seit 0.2.0; Kopieren, Verschieben und Löschen von Ordnern danach.)*
-- [ ] Legende der Dateitypen mit Anteilen: Welche Farbe ist was, und wie viel Platz belegt sie? Stand schon auf der alten Liste.
+- [x] Legende der Dateitypen mit Anteilen: Welche Farbe ist was, und wie viel Platz belegt sie? Stand schon auf der alten Liste. *(Eigenes Fenster, Ansicht → Legende, Taste L; Klick filtert.)*
 - [x] Ikonifizieren: Das Fenster hat keinen Iconify-Knopf (SMALLER). *(SMALLER-Knopf ab AES 4.1, unter älterem TOS Shift+Ctrl+Schließer über WinDom.)*
 
 ## 4. Randfälle im Code
@@ -28,4 +28,4 @@
 - [x] Aufräumen aus dem Review: FLG_NOPAL ist überflüssig, bw/bh sind ungenutzt, dazu einige const-Warnungen mit -Wextra. *(bw/bh entfernt; FLG_NOPAL bleibt, es verhindert das Palettenumschalten durch WinDom; Build jetzt mit -Wextra ohne Warnungen.)*
 - [x] ARAnyM/XaAES-Menüfehler: Er ist nur umgangen, nicht behoben. Wenn Hatari sauber ist, würde ich ihn als Eigenheit von XaAES bzw. ARAnyM abhaken. *(Unter MagiC und Hatari sauber – Eigenheit von ARAnyM/XaAES, Neuzeichnen nach dem Menü bleibt als Schutz.)*
 
-Stand: Offen ist nur noch die Legende der Dateitypen. Gestrichen wurden der Dateiname beim Überfahren (vorerst) und die Anzeige belegter Cluster (Atari-Anwender rechnen in Bytes).
+Stand: Alle Punkte erledigt. Gestrichen wurde die Anzeige belegter Cluster (Atari-Anwender rechnen in Bytes); der Dateiname beim Überfahren kam später doch, als zweizeilige Statusleiste wie bei GdMap.
