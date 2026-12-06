@@ -1309,6 +1309,35 @@ static void redraw_outline(const Node *dir)
     g.g_x = f->x + f->w - 2;                                       post_redraw(&g);
 }
 
+/* iconified window: a small treemap as the icon */
+static void __CDECL on_icondraw(WINDOW *win, short buff[8])
+{
+    static const short box[5][5] = {                 /* x, y, w, h in % and colour */
+        {  0,  0, 55, 100, RED }, { 55,  0, 45, 55, BLUE }, { 55, 55, 25, 45, GREEN },
+        { 80, 55, 20, 25, YELLOW }, { 80, 80, 20, 20, CYAN } };
+    short x, y, w, h, pxy[4], i;
+    WindGet(win, WF_WORKXYWH, &x, &y, &w, &h);
+    vswr_mode(vh, MD_REPLACE);
+    vsf_perimeter(vh, 0);
+    vsf_interior(vh, FIS_SOLID);
+    vsf_color(vh, WHITE);
+    pxy[0] = x; pxy[1] = y; pxy[2] = x + w - 1; pxy[3] = y + h - 1;
+    v_bar(vh, pxy);
+    x += 4; y += 4; w -= 8; h -= 8;
+    if (w < 8 || h < 8) return;
+    vsf_perimeter(vh, 1);
+    for (i = 0; i < 5; i++) {
+        if (planes >= 4) { vsf_interior(vh, FIS_SOLID); vsf_color(vh, box[i][4]); }
+        else             { vsf_interior(vh, FIS_PATTERN); vsf_style(vh, (short)(2 + i)); vsf_color(vh, BLACK); }
+        pxy[0] = x + (short)((long)w * box[i][0] / 100);
+        pxy[1] = y + (short)((long)h * box[i][1] / 100);
+        pxy[2] = x + (short)((long)w * (box[i][0] + box[i][2]) / 100) - 1;
+        pxy[3] = y + (short)((long)h * (box[i][1] + box[i][3]) / 100) - 1;
+        v_bar(vh, pxy);
+    }
+    vsf_perimeter(vh, 0);
+}
+
 static void __CDECL evnt_draw(WINDOW *win, short buff[8])
 {
     GRECT clip;
@@ -2664,7 +2693,10 @@ static void save_win_pos(void)
 
 static void remember_pos(void)
 {
-    if (mainwin && !main_closed)
+    if (!mainwin || main_closed) return;
+    if (mainwin->status & WS_ICONIFY)                /* the size before iconifying */
+        WindGet(mainwin, WF_UNICONIFY, &win_pos[0], &win_pos[1], &win_pos[2], &win_pos[3]);
+    else
         wind_get(mainwin->handle, WF_CURRXYWH, &win_pos[0], &win_pos[1], &win_pos[2], &win_pos[3]);
 }
 
@@ -4579,6 +4611,7 @@ static void __CDECL on_timer(WINDOW *win, short buff[8])
 static void __CDECL on_key(WINDOW *win, short buff[8])
 {
     int k = evnt.keybd & 0xFF;
+    if (mainwin && (mainwin->status & WS_ICONIFY) && !(scanning && k == 0x1B)) return;
     if (evnt.mkstate & K_CTRL) {                 /* menu shortcuts, by scan code */
         switch ((evnt.keybd >> 8) & 0xFF) {
         case 0x17: show_info(); return;                                   /* ^I */
@@ -4632,6 +4665,7 @@ static void __CDECL on_click(WINDOW *win, short buff[8])
     short my = buff[4] ? buff[4] : evnt.my;
     short mb = buff[5] ? buff[5] : evnt.mbut;
     long i;
+    if (mainwin && (mainwin->status & WS_ICONIFY)) return;   /* double click restores (WinDom) */
     if (my >= work.g_y && my < work.g_y + MENU_H) {         /* own menu bar */
         int t;
         if (mb & 2) return;
@@ -4689,7 +4723,8 @@ int main(int argc, char **argv)
         Pdomain(1);
     }
 
-    mainwin = WindCreate(NAME | CLOSER | FULLER | MOVER | SIZER,
+    mainwin = WindCreate(NAME | CLOSER | FULLER | MOVER | SIZER |
+                         ((app.aes4 & AES4_SMALLER) ? SMALLER : 0),     /* iconifier: AES 4.1 */
                          app.x, app.y, app.w, app.h);
     if (!mainwin) {
         FormAlert(1, (char *)L("[3][Kein Fenster frei!][ OK ]", "[3][No free window!][ OK ]"));
@@ -4711,6 +4746,8 @@ int main(int argc, char **argv)
     build_menu(app.w);
 
     EvntAdd(mainwin, WM_REDRAW,    evnt_draw,  EV_BOT);
+    EvntAttach(mainwin, WM_ICONDRAW, on_icondraw);
+    WindSetStr(mainwin, WF_ICONTITLE, (char *)APPNAME);
     EvntAdd(mainwin, WM_MOVED,     on_geom,    EV_BOT);
     EvntAdd(mainwin, WM_SIZED,     on_geom,    EV_BOT);
     EvntAdd(mainwin, WM_REPOSED,   on_geom,    EV_BOT);
