@@ -178,7 +178,7 @@ static int   age_mode, show_free = 0, filter_cat = -1;
 static Node *free_node;
 static u32   today_days;
 
-static char  title[PATHLEN + 64], scan_root[PATHLEN], status_msg[PATHLEN];
+static char  title[PATHLEN + 96], scan_root[PATHLEN], status_msg[PATHLEN];
 /* own status bar at the bottom of the work area (the AES info line sits under the title,
  * above the menu; Atari programs usually show their status at the bottom) */
 static char  status_l[PATHLEN + 64], status_r[96];
@@ -1395,9 +1395,11 @@ static void update_title(void)
         else {
             u32 f = 0, d = 0;                    /* counts of the current view (zoom!) */
             count_tree(view_root, &f, &d);
-            snprintf(title, sizeof title, L(" %s: %s  (%s, %lu Dateien, %lu Ordner)%s ",
-                                            " %s: %s  (%s, %lu files, %lu folders)%s "),
-                     APPNAME, path, sz, f, d, cells_full ? L("  [Anzeige begrenzt]", "  [display limited]") : "");
+            snprintf(title, sizeof title, L(" %s: %s  (%s, %lu Dateien, %lu Ordner)%s%s ",
+                                            " %s: %s  (%s, %lu files, %lu folders)%s%s "),
+                     APPNAME, path, sz, f, d,
+                     oom ? L("  [unvollst" AE "ndig]", "  [incomplete]") : "",
+                     cells_full ? L("  [Anzeige begrenzt]", "  [display limited]") : "");
         }
     } else
         snprintf(title, sizeof title, " %s ", APPNAME);
@@ -1419,9 +1421,6 @@ static void update_info(void)
         snprintf(out, cap, L("Scanne: %lu Dateien, %lu Ordner   (Esc = Abbruch)",
                              "Scanning: %lu files, %lu folders   (Esc = cancel)"),
                  n_files, n_dirs);
-    else if (oom)
-        snprintf(out, cap, "%s", L("Speicher voll - Ergebnis unvollst" AE "ndig",
-                                   "Out of memory - result incomplete"));
     else if (status_msg[0])
         snprintf(out, cap, "%s", status_msg);
     else if (sel && (sel->flags & NF_FREE)) {
@@ -1433,7 +1432,10 @@ static void update_info(void)
         build_path(sel, path, sizeof path);
         fmt_size(sel->size, sz);
         snprintf(out, cap, "%s   %s", path, sz);
-    } else if (view_root)
+    } else if (oom)                                 /* only until something is selected */
+        snprintf(out, cap, "%s", L("Speicher voll - Ergebnis unvollst" AE "ndig",
+                                   "Out of memory - result incomplete"));
+    else if (view_root)
         snprintf(out, cap, L("%lu Dateien, %lu Ordner   (Scan %lu.%lu s%s)",
                              "%lu files, %lu folders   (scan %lu.%lu s%s)"), n_files, n_dirs,
                  (unsigned long)(scan_ticks / 200), (unsigned long)(scan_ticks % 200 / 20),
