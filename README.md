@@ -10,9 +10,10 @@ WinDirStat, GdMap oder KDirStat – DxMap bringt es als GEM-Programm auf den Ata
 Der Name kommt von `Dxreaddir()`, dem MiNT-Aufruf, mit dem DxMap Verzeichnisse liest,
 und *Map*.
 
-> **Status: Vorabversion 0.2.0.** Getestet unter ARAnyM mit XaAES, unter
-> MagiC-on-Linux und unter Hatari (Falcon, TOS 4.04). Tests unter reinem TOS (ST) und
-> auf echter Hardware stehen noch aus (siehe [`todo.md`](todo.md)).
+> **Status: Vorabversion 0.3.0 zum Testen.** 0.2.0 wurde unter ARAnyM mit XaAES,
+> MagiC-on-Linux und Hatari (Falcon, TOS 4.04) getestet. Die eigene Menüzeile und das
+> Umschalten der Sprache sind neu in 0.3.0 und noch ungetestet; ebenso reines TOS (ST)
+> und echte Hardware (siehe [`todo.md`](todo.md)). Rückmeldungen sind willkommen.
 
 ## Funktionen
 
