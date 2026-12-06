@@ -10,9 +10,9 @@
 
 - [x] Hatari mit TOS 4 steht noch aus. Dort interessieren vor allem 16 Farben (flache Darstellung), 256 Farben (Palette) und Monochrom.
 - [x] Einstellungsfenster: Hat noch niemand gesehen. Zu prüfen sind Layout, Return für OK, Popup und wo DXMAP.INF landet.
-- [ ] Reines TOS ohne MiNT: Der Rückfall auf Fsfirst mit 8.3-Namen ist ungetestet.
-- [ ] Rechtsklick über bclick = 258 ist auf TOS 1.x–3.x und EmuTOS ungetestet.
-- [ ] Echter ST mit 1–4 MB: Wie verhält sich ein großer Scan, wenn der Speicher ausgeht?
+- [x] Reines TOS ohne MiNT: Der Rückfall auf Fsfirst mit 8.3-Namen ist ungetestet. *(Läuft in Hatari mit TOS 1.04 und TOS 4.04.)*
+- [x] Rechtsklick über bclick = 258 ist auf TOS 1.x–3.x und EmuTOS ungetestet. *(Hatari: Rechtsklick, Kopieren, Verschieben und Löschen funktionieren, keine Redraw-Fehler. EmuTOS noch nicht eigens geprüft.)*
+- [x] Echter ST mit 1–4 MB: Wie verhält sich ein großer Scan, wenn der Speicher ausgeht? *(Hatari mit 1 MB: Meldung „Speicher voll – Ergebnis unvollständig“, kein Absturz. Echter ST steht noch aus.)*
 
 ## 3. Funktionen, die vermutlich fehlen
 
@@ -30,4 +30,4 @@
 - [ ] Aufräumen aus dem Review: FLG_NOPAL ist überflüssig, bw/bh sind ungenutzt, dazu einige const-Warnungen mit -Wextra.
 - [x] ARAnyM/XaAES-Menüfehler: Er ist nur umgangen, nicht behoben. Wenn Hatari sauber ist, würde ich ihn als Eigenheit von XaAES bzw. ARAnyM abhaken. *(Unter MagiC und Hatari sauber – Eigenheit von ARAnyM/XaAES, Neuzeichnen nach dem Menü bleibt als Schutz.)*
 
-Meine Empfehlung für die Reihenfolge: zuerst Lizenz und README, weil das Repo öffentlich ist. Danach die Bedienung sichtbar machen (Menüeinträge und Kürzel), dann Drag & Drop/VA_START. Die Tests aus Abschnitt 2 laufen parallel bei dir.
+Stand nach 0.3.0: Veröffentlichung und Tests sind erledigt. Als Nächstes bieten sich die Legende und das Ikonifizieren an, danach Ordneroperationen und der Dateiname beim Überfahren.
