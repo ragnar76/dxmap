@@ -24,6 +24,7 @@
 #include <mint/ostruct.h>
 #include <mint/cookie.h>
 #include <mint/sysvars.h>
+#include <sys/stat.h>
 #include <windom.h>
 
 #ifndef __CDECL
@@ -532,6 +533,30 @@ static int excluded(const char *base, const char *nm)
     return 0;
 }
 
+/* Files of 4 GB and more: XATTR has only 32 bits for the size, so ask Fstat64 (MiNT 1.15.12
+ * and later), which also has the upper 32 bits. Only for files whose allocated blocks reach
+ * 4 GB or whose size looks clipped, so the scan does not get slower. */
+static int use_stat64 = 1;
+
+static u64 big_size(const char *base, const char *nm, const XA *xa)
+{
+    static char full[PATHLEN];
+    static struct stat st;
+    u64 sz = (u64)(unsigned long)xa->size;
+    u64 alloc = (u64)(unsigned long)xa->blocks * (unsigned long)xa->blksize;
+    if (!use_stat64 || (alloc < 0x100000000ULL && (unsigned long)xa->size != 0xFFFFFFFFUL &&
+                        (unsigned long)xa->size != 0x7FFFFFFFUL))
+        return sz;
+    if (strlen(base) + strlen(nm) >= sizeof full) return sz;
+    strcpy(full, base); strcat(full, nm);
+    {
+        long r = Fstat64(1, full, &st);
+        if (r == -32L) { use_stat64 = 0; return sz; }   /* kernel without Fstat64 */
+        if (r < 0) return sz;
+    }
+    return ((u64)st.__st_hi_size << 32) | (u64)(unsigned long)st.st_size;
+}
+
 static int scan_dir_mint(Node *d, const char *dir)
 {
     static char buf[1024];
@@ -565,7 +590,7 @@ static int scan_dir_mint(Node *d, const char *dir)
             if (!n) { oom = 1; break; }
             n->todo = todo; todo = n; n_dirs++;
         } else if ((xa.mode & XA_IFMT) == XA_IFREG) {
-            Node *n = new_node(d, nm, 0, (u64)(unsigned long)xa.size);
+            Node *n = new_node(d, nm, 0, big_size(base, nm, &xa));
             if (!n) { oom = 1; break; }
             /* XATTR: mtime (time) then mdate (date) as two words */
             n->mtime = ((xa.mtime & 0xFFFFUL) << 16) | (xa.mtime >> 16);
