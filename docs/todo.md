@@ -11,7 +11,7 @@
 - [x] Hatari mit TOS 4 steht noch aus. Dort interessieren vor allem 16 Farben (flache Darstellung), 256 Farben (Palette) und Monochrom.
 - [x] Einstellungsfenster: Hat noch niemand gesehen. Zu prüfen sind Layout, Return für OK, Popup und wo DXMAP.INF landet.
 - [x] Reines TOS ohne MiNT: Der Rückfall auf Fsfirst mit 8.3-Namen ist ungetestet. *(Läuft in Hatari mit TOS 1.04 und TOS 4.04.)*
-- [x] Rechtsklick über bclick = 258 ist auf TOS 1.x–3.x und EmuTOS ungetestet. *(Hatari: Rechtsklick, Kopieren, Verschieben und Löschen funktionieren, keine Redraw-Fehler. EmuTOS noch nicht eigens geprüft.)*
+- [x] Rechtsklick über bclick = 258 ist auf TOS 1.x–3.x und EmuTOS ungetestet. *(Hatari: Rechtsklick, Kopieren, Verschieben und Löschen funktionieren, keine Redraw-Fehler. EmuTOS ebenfalls ohne Fehler.)*
 - [x] Echter ST mit 1–4 MB: Wie verhält sich ein großer Scan, wenn der Speicher ausgeht? *(Hatari mit 1 MB: Meldung „Speicher voll – Ergebnis unvollständig“, kein Absturz. Echter ST steht noch aus.)*
 
 ## 3. Funktionen, die vermutlich fehlen
