@@ -45,7 +45,7 @@
  * lang_en is decided once at start (menus and windows are built from it) */
 extern int lang_cfg, lang_en;
 #define L(de, en)   (lang_en ? (en) : (de))
-#define APPVERSION  "0.4.0"
+#define APPVERSION  "0.5.0"
 
 typedef unsigned long long u64;
 typedef unsigned long      u32;

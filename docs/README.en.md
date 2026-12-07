@@ -12,10 +12,10 @@ the Atari as a GEM program.
 The name comes from `Dxreaddir()`, the MiNT call DxMap uses to read directories, and
 *Map*.
 
-> **Status: pre-release 0.4.0 for testing.** Tested under ARAnyM with XaAES,
-> MagiC-on-Linux and Hatari (TOS 1.04 and a Falcon with TOS 4.04). New in 0.4.0 and not
-> tested yet: copying, moving and deleting folders, iconify and files of 4 GB and more.
-> Real hardware is still missing (see [`todo.md`](todo.md), German). Feedback is welcome.
+> **Status: pre-release 0.5.0 for testing.** Tested under ARAnyM with XaAES,
+> MagiC-on-Linux and Hatari (TOS 1.04 and a Falcon with TOS 4.04). New in 0.5.0: two-line
+> status bar showing the entry under the mouse, legend and duplicate file search (so far
+> only tested in Hatari). Real hardware is still missing (see [`todo.md`](todo.md), German). Feedback is welcome.
 
 ## Features
 
