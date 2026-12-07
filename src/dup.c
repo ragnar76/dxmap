@@ -28,6 +28,7 @@
 #include "dxmap.h"
 
 #define DUP_MIN   1024L                  /* smaller files are left out */
+#define DUP_WARN  (2048L * 1024L)        /* ask first above this many candidate bytes */
 #define DUP_HEAD  4096L                  /* stage 2 reads this much */
 
 typedef struct { Node *n; u32 head, full; int bad; } DupF;
@@ -473,11 +474,32 @@ static void dup_open_window(void)
 void dup_find(void)
 {
     Node **v;
-    long n = 0, i, j;
+    long n = 0, k = 0, i, j, todo = 0;
+    u64 bytes = 0;
     clock_t t0;
 
     if (scanning || !view_root) return;
     count_files(view_root, &n);
+    v = n ? (Node **)malloc(n * sizeof(Node *)) : NULL;
+    if (n && !v) { err_alert(L("Doppelte suchen", "Find duplicates"), "", -39L); return; }
+    if (n) {                                              /* stage 1: same size, nothing read yet */
+        collect(view_root, v, &k);
+        qsort(v, k, sizeof(Node *), cmp_size);
+        for (i = 0; i < k; i = j) {
+            for (j = i + 1; j < k && v[j]->size == v[i]->size; j++) ;
+            if (j - i >= 2) { todo += j - i; bytes += v[i]->size * (u64)(j - i); }
+        }
+    }
+    if (bytes > DUP_WARN) {                               /* may take long on slow machines */
+        char b[300], sz[40];
+        fmt_size(bytes, sz);
+        sprintf(b, L("[2][Zu pr" UE "fen: %ld Dateien,|bis zu %s.|Das kann auf langsamen|"
+                     "Rechnern lange dauern.|Abbrechen mit Esc.][Suchen|Abbruch]",
+                     "[2][To check: %ld files,|up to %s.|This can take long on|"
+                     "slow machines.|Cancel with Esc.][Search|Cancel]"),
+                todo, sz);
+        if (FormAlert(1, b) != 1) { free(v); return; }
+    }
     dup_clear();
     dup_cancelled = 0;
     dup_root = root; dup_view = view_root;
@@ -489,29 +511,17 @@ void dup_find(void)
             if (buf2) break;
             free(buf1); buf1 = NULL;
         }
-        if (!buf2) { bufsz = 0; err_alert(L("Doppelte suchen", "Find duplicates"), "", -39L); return; }
+        if (!buf2) { bufsz = 0; free(v); err_alert(L("Doppelte suchen", "Find duplicates"), "", -39L); return; }
     }
-    v = n ? (Node **)malloc(n * sizeof(Node *)) : NULL;
-    if (n && !v) { err_alert(L("Doppelte suchen", "Find duplicates"), "", -39L); return; }
     crc_init();
     graf_mouse(BUSYBEE, 0L);
     t0 = clock();
-    if (n) {
-        long k = 0;
-        collect(view_root, v, &k);
-        qsort(v, k, sizeof(Node *), cmp_size);              /* stage 1: same size */
-        dup_todo = 0;
-        for (i = 0; i < k; i = j) {
-            for (j = i + 1; j < k && v[j]->size == v[i]->size; j++) ;
-            if (j - i >= 2) dup_todo += j - i;
-        }
-        dup_done = 0; dup_stage = 2; dup_last = clock();
-        for (i = 0; i < k && !dup_cancelled; i = j) {
-            for (j = i + 1; j < k && v[j]->size == v[i]->size; j++) ;
-            if (j - i >= 2) process_run(v + i, (int)(j - i), v[i]->size);
-        }
-        free(v);
+    dup_todo = todo; dup_done = 0; dup_stage = 2; dup_last = clock();
+    for (i = 0; i < k && !dup_cancelled; i = j) {
+        for (j = i + 1; j < k && v[j]->size == v[i]->size; j++) ;
+        if (j - i >= 2) process_run(v + i, (int)(j - i), v[i]->size);
     }
+    free(v);
     if (ngrp > 1) {                                       /* groups by wasted space */
         qsort(grp, ngrp, sizeof(DupG), cmp_waste);
     }

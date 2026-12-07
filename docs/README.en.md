@@ -214,7 +214,9 @@ view. To stay bearable even on an ST, DxMap works in stages and reads only what 
    checksum match can never produce a false hit.
 
 Under MiNT, hard links (the same file under two names) are not counted as duplicates.
-The status bar shows the progress during the search, **Esc** cancels it.
+If more than 2 MB of candidates have to be checked, DxMap asks first and shows their
+number and size – on an ST the search can then take a long time. The status bar shows the
+progress during the search, **Esc** cancels it.
 
 The result appears in a window of its own: a summary line at the top (groups and wasted
 space), below it the groups sorted by wasted space (size × (count − 1)), each with its

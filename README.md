@@ -218,7 +218,9 @@ und liest nur, was nötig ist:
    gleiche Prüfsumme führt also nie zu einem falschen Treffer.
 
 Unter MiNT werden harte Links (dieselbe Datei unter zwei Namen) nicht als Doppel gezählt.
-Während der Suche zeigt die Statuszeile den Fortschritt, **Esc** bricht ab.
+Sind mehr als 2 MB an Kandidaten zu prüfen, fragt DxMap vorher nach und nennt Anzahl und
+Umfang – auf einem ST kann die Suche dann lange dauern. Während der Suche zeigt die
+Statuszeile den Fortschritt, **Esc** bricht ab.
 
 Das Ergebnis erscheint in einem eigenen Fenster: oben eine Summenzeile (Gruppen und
 verschwendeter Platz), darunter die Gruppen, nach verschwendetem Platz sortiert (Größe ×
